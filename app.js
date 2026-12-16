@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16g'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16h'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -482,6 +482,10 @@ function visitForm() {
     <div class="row small" style="margin-bottom:10px">Quick follow-up: ${[3, 5, 7, 14].map(n => `<button type="button" class="btn sm" data-act="fu" data-id="${n}">+${n} days</button>`).join('')}</div>
     <label for="v_rec">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
+  ${(() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
+    <p class="small muted" style="margin:0 0 8px">Anything worth remembering about this field beyond this season. Saved to the field's journal with the visit.</p>
+    <textarea id="v_journal" style="min-height:70px" placeholder="e.g. Waterhemp escapes again on the west headland; consider a layered residual next year">${esc(jn?.text || '')}</textarea>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:8px;color:inherit;font-weight:500"><input type="checkbox" id="v_jwatch" ${jn?.watch ? 'checked' : ''}> Watch-out (keep at the top of the field's journal)</label></div>`; })()}
   <div class="row"><button class="btn go" type="submit">Save visit</button><button class="btn" type="button" data-act="${view.vid ? 'report' : 'back'}" data-id="${esc(view.vid || '')}">Cancel</button></div></form>`;
 }
 const thumb = p => `<figure><img data-photo="${esc(p)}" alt="Scouting photo"><button type="button" data-act="rmPhoto" data-id="${esc(p)}" aria-label="Remove photo">×</button></figure>`;
@@ -573,7 +577,14 @@ function saveVisit() {
   draft.updated = new Date().toISOString(); draft.growerId = fields.get(draft.fieldId)?.growerId || '';
   try { localStorage.setItem('fs:scout', draft.scout); } catch {}
   filter.lastField = draft.fieldId;
-  const v = draft; put('visits', v); toast('Visit saved'); go({ name: 'report', id: v.id });
+  // The visit's journal box becomes (or updates) a note in that field's journal, linked back to this visit.
+  const jt = (document.getElementById('v_journal')?.value || '').trim(), jw = !!document.getElementById('v_jwatch')?.checked;
+  const jn = draft.journalNoteId ? notes.get(draft.journalNoteId) : null;
+  if (jt) {
+    const n = { ...(jn || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, text: jt, watch: jw, date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() };
+    put('notes', n); draft.journalNoteId = n.id;
+  } else if (jn) { del('notes', jn.id); delete draft.journalNoteId; }
+  const v = draft; put('visits', v); toast(jt ? 'Visit saved · note added to the field journal' : 'Visit saved'); go({ name: 'report', id: v.id });
 }
 
 /* ---------- Report ---------- */
@@ -604,7 +615,7 @@ function report() {
   };
   if (!staff()) return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span><button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button></div><div class="rep">${reportBody(v, undefined, true)}</div>`;
   return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span>
-    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
+    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="repToJournal" data-id="${esc(v.id)}">Add to journal</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
   <div class="rep">${reportBody(v, undefined, true)}</div>
   ${v.notes ? `<div class="sec" style="margin-top:14px;max-width:900px"><h2 style="font-size:20px">Internal notes</h2><p style="margin:0;white-space:pre-wrap">${esc(v.notes)}</p></div>` : ''}
   <div class="row" style="margin-top:14px">${v.followUp && !v.followDone ? `<button class="btn" data-act="done" data-id="${esc(v.id)}">Mark follow-up done</button>` : ''}<button class="btn warn" data-act="delVisit" data-id="${esc(v.id)}">${armed === 'v' + v.id ? 'Tap again to delete' : 'Delete visit'}</button></div>`;
@@ -735,7 +746,7 @@ function noteCard(n, showCtx = true) {
     <div>${showCtx ? `<div class="small muted">${esc(NOTE_KINDS[n.kind] || '')} · ${esc(noteContext(n))}</div>` : ''}
       ${n.title && n.kind !== 'general' ? `<b>${esc(n.title)}</b>` : n.kind === 'general' && showCtx ? '' : n.title ? `<b>${esc(n.title)}</b>` : ''}
       <div style="white-space:pre-wrap;margin-top:2px">${n.watch ? '<b style="color:var(--red)">⚠ Watch-out · </b>' : ''}${esc(long ? n.text.slice(0, 420) + '…' : n.text)}</div>
-      <div class="small muted" style="margin-top:4px">${fmt(n.date)}${n.season ? ' · ' + esc(n.season) + ' season' : ''}${n.by ? ' · ' + esc(n.by) : ''}${(n.tags || []).length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</div></div>
+      <div class="small muted" style="margin-top:4px">${n.visitId && visits.has(n.visitId) ? `<a href="#" data-act="report" data-id="${esc(n.visitId)}">From scouting visit</a> · ` : ''}${fmt(n.date)}${n.season ? ' · ' + esc(n.season) + ' season' : ''}${n.by ? ' · ' + esc(n.by) : ''}${(n.tags || []).length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</div></div>
     <button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button></div>`;
 }
 function fieldJournal(f) {
@@ -785,7 +796,7 @@ function journalView() {
   ${body}`;
 }
 function noteForm() {
-  const n = view.id ? notes.get(view.id) : { kind: view.kind, ...(view.pre || {}), season };
+  const n = view.id ? notes.get(view.id) : { season, ...(view.pre || {}), kind: view.kind };
   if (!n) return journalView();
   const k = n.kind, fl = [...fields.values()].filter(f => isCurrent(f) || f.id === n.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
   const gl = growerList(), gsel = growerRecs.get(n.growerId) || gl[0];
@@ -813,7 +824,7 @@ function noteForm() {
 }
 function saveNote() {
   const v = id => document.getElementById(id)?.value.trim() ?? '';
-  const base = view.id ? notes.get(view.id) : { id: uid(), kind: view.kind, created: new Date().toISOString(), by: localStorage.getItem('fs:scout') || user?.email || '' };
+  const base = view.id ? notes.get(view.id) : { id: uid(), kind: view.kind, ...(view.pre?.visitId ? { visitId: view.pre.visitId } : {}), created: new Date().toISOString(), by: localStorage.getItem('fs:scout') || user?.email || '' };
   const o = { ...base, text: v('n_text'), season: v('n_season'), date: v('n_date') || today(), updated: new Date().toISOString() };
   if (!o.text) { toast('Write the note first'); return; }
   if (o.kind === 'field') { o.fieldId = v('n_field'); o.watch = !!document.getElementById('n_watch')?.checked; o.growerId = fields.get(o.fieldId)?.growerId || ''; }
@@ -973,6 +984,11 @@ const acts = {
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
   journal: () => go({ name: 'journal' }),
+  obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
+    const el = document.getElementById('v_journal'); if (el) { el.value = (el.value ? el.value + '\n' : '') + t; el.focus(); } },
+  repToJournal: id => { const v = visits.get(id); if (!v) return;
+    const text = [`${fmt(v.date)}${v.stage ? ' (' + v.stage + ')' : ''}:`, ...(v.obs || []).filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...(v.rec ? ['Recommended: ' + v.rec] : [])].join('\n');
+    go({ name: 'noteForm', kind: 'field', pre: { fieldId: v.fieldId, text, date: v.date, season: yearOf(v.date), visitId: v.id }, from: { name: 'report', id: v.id } }); },
   jTab: k => { jtab = k; render(); },
   newNote: spec => { const [kind, a = '', b = ''] = spec.split(':'); const pre = kind === 'field' ? { fieldId: a || filter.lastField } : kind === 'farm' ? { growerId: a } : kind === 'variety' ? { crop: a, variety: b } : {};
     const from = ['field', 'grower'].includes(view.name) ? { name: view.name, id: view.id } : { name: 'journal' }; go({ name: 'noteForm', kind, pre, from }); },
