@@ -1,7 +1,7 @@
 // Map pieces: imagery layers, GPS, boundary drawing/driving, offline tiles.
 const L = window.L;
 const E = 20037508.342789244;
-export const TILE_CACHE = 'fs-tiles-v1';
+export const TILE_CACHE = 'fs-tiles-v2';
 
 /* ---------- imagery ---------- */
 const BASE = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/';
@@ -12,15 +12,19 @@ export const naipUrl = (z, x, y) => {
   return `https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image`;
 };
 const NaipLayer = L.TileLayer.extend({ getTileUrl(c) { return naipUrl(c.z, c.x, c.y); } });
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
 export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names (zoomed out)' };
 const pref = (k, d) => { try { return localStorage.getItem('fs:' + k) ?? d; } catch { return d; } };
 export const setPref = (k, v) => { try { localStorage.setItem('fs:' + k, v); } catch {} };
 
+// Keep maps over the US and Canada border region: USGS has no imagery elsewhere, so wandering off shows a dark map.
+const BOUNDS = [[18, -135], [56, -60]];
 export function makeMap(el, opts = {}) {
-  const map = L.map(el, { maxZoom: 21, zoomControl: true, tap: true, ...opts });
+  if (el && el._leaflet_id) { try { delete el._leaflet_id; } catch { el._leaflet_id = undefined; } }
+  const map = L.map(el, { maxZoom: 21, minZoom: 4, zoomControl: true, maxBounds: BOUNDS, maxBoundsViscosity: 1, worldCopyJump: false, ...opts });
   map._fsLayers = [];
-  setLayer(map, pref('layer', 'naip'));
+  setLayer(map, pref('layer', 'imagery'));
   return map;
 }
 export function setLayer(map, kind) {
@@ -28,9 +32,9 @@ export function setLayer(map, kind) {
   // USGSImageryOnly has tiles to zoom 16; USGSImageryTopo (roads & names) only to zoom 15.
   const base = L.tileLayer((kind === 'topo' ? TOPO : BASE) + '{z}/{y}/{x}', { maxNativeZoom: kind === 'topo' ? 15 : 16, maxZoom: 21, attribution: ATTR });
   map._fsLayers = [base.addTo(map)];
-  if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21 }).addTo(map));
+  if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
   // Past the roads layer's last zoom, sharp NAIP takes over so close-up imagery stays clear.
-  if (kind === 'topo') map._fsLayers.push(new NaipLayer('', { minZoom: 16, maxNativeZoom: 18, maxZoom: 21 }).addTo(map));
+  if (kind === 'topo') map._fsLayers.push(new NaipLayer('', { minZoom: 16, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
   map._fsKind = kind;
 }
 
@@ -157,8 +161,9 @@ export async function prefetch(urls, onProg, signal) {
       const u = q.shift();
       try {
         if (!(await c.match(u))) {
-          let r; try { r = await fetch(u, { mode: 'cors' }); } catch { r = await fetch(u, { mode: 'no-cors' }); }
-          if (r.ok || r.type === 'opaque') await c.put(u, r); else fail++;
+          // Save only tiles that arrived whole; a failed tile is never kept.
+          const r = await fetch(u, { mode: 'cors' });
+          if (r.ok) await c.put(u, r); else fail++;
         }
       } catch { fail++; }
       onProg(++done, fail);

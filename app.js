@@ -85,10 +85,23 @@ const growerFields = gid => [...fields.values()].filter(f => f.growerId === gid)
 const fname = id => fields.get(id)?.name || '(deleted field)';
 const locOf = f => { const p = geomOf(f); const c = p.length ? Geo.centroid(p) : null; return c ? { lat: c[1], lng: c[0] } : f.lat && f.lng ? { lat: +f.lat, lng: +f.lng } : null; };
 
-function teardown() { cleanups.forEach(f => { try { f(); } catch {} }); cleanups = []; tool?.destroy(); tool = null; maps.forEach(m => m.remove()); maps = []; }
+// Clear away the previous screen's maps. Each step is guarded so one failure can't stop every later screen change.
+function teardown() {
+  const cs = cleanups, ms = maps; cleanups = []; maps = [];
+  cs.forEach(f => { try { f(); } catch {} });
+  try { tool?.destroy(); } catch {} tool = null;
+  ms.forEach(m => { try { m.off(); m.remove(); } catch {} });
+}
 function go(v) { if (v.name !== 'map') { mapState.draw = null; mapState.panel = null; } view = v; draft = null; armed = null; pending = null; busy = ''; render(); scrollTo(0, 0); }
-let after = () => {};
+let after = () => {}, rendering = false, again = false;
 function render() {
+  if (rendering) { again = true; return; }   // a render asked for during a render runs right after it
+  rendering = true;
+  try { draw(); } catch (e) { console.error(e); toast('Something went wrong on this screen — try again'); }
+  finally { rendering = false; }
+  if (again) { again = false; render(); }
+}
+function draw() {
   teardown();
   ['map', 'home', 'growers', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name))));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st);
@@ -144,7 +157,7 @@ function mapView() {
   <div class="mtools">
     ${d || !staff() ? '' : `<select id="m_grower" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`}
     ${d ? '' : seasonSel('m_season')}
-    <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'naip') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
   <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
@@ -156,6 +169,7 @@ function mapAfter() {
   big = M.makeMap(el); maps.push(big);
   cleanups.push(M.gpsLayer(big), () => { big = null; });
   let sv = null; try { sv = JSON.parse(localStorage.getItem('fs:view')); } catch {}
+  if (sv && !(sv.lat > 24 && sv.lat < 50 && sv.lng > -125 && sv.lng < -66)) sv = null; // a saved spot outside US imagery is dropped
   const fb = fitBounds();
   if (mapState.draw && mapState.draw !== 'new' && fields.get(mapState.draw)) {
     const f = fields.get(mapState.draw), p = geomOf(f), c = locOf(f);
