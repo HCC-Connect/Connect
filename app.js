@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16m'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16n'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -141,6 +141,7 @@ function draw() {
   teardown();
   ['map', 'home', 'reports', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st); badge();
+  const nj = document.getElementById('n-journal'); if (nj) nj.hidden = !isBoss();
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
@@ -708,6 +709,9 @@ function sendBox(v) {
 const rf = { q: '', grower: '', status: '', year: '' };
 const sendState = v => v.shared ? 'sent' : v.review === 'pending' ? 'pending' : 'not';
 const sendPill = v => { const s = sendState(v); return s === 'sent' ? '<span class="small" style="color:var(--green, #2e7d32);font-weight:600">✓ Sent to grower</span>' : s === 'pending' ? '<span class="small" style="color:#9a6b00;font-weight:600">Waiting for approval</span>' : '<span class="small muted">Not sent</span>'; };
+let batch = null;   // Set of report ids picked for sending, while batch mode is on
+const canSend = v => !v.shared && !!(v.growerId || fields.get(v.fieldId)?.growerId) && growerRecs.has(v.growerId || fields.get(v.fieldId)?.growerId);
+const sentVersion = v => { const now = new Date().toISOString(), gid = v.growerId || fields.get(v.fieldId)?.growerId || ''; return { ...v, growerId: gid, shared: true, sharedAt: now, sharedBy: user?.email || '', ...(v.review ? { review: 'approved', approvedAt: v.review === 'approved' ? v.approvedAt || now : now } : {}) }; };
 function reportsView() {
   const yr = rf.year || season, S = staff();
   const yrs = [...new Set([...visits.values()].map(v => yearOf(v.date)).concat([season]))].sort().reverse();
@@ -718,11 +722,17 @@ function reportsView() {
   let month = '';
   const rows = list.map(v => { const f = fields.get(v.fieldId) || {}, m = (v.date || '').slice(0, 7), head = m !== month ? (month = m, `<h3 style="font-size:20px;margin:14px 0 6px">${new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>`) : '';
     const iss = (v.obs || []).filter(o => o.issue).map(o => `${o.issue} (${o.sev}${o.thr ? ', at threshold' : ''})`);
-    return `${head}<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(f.name || '(deleted field)')} <span class="small muted" style="font-weight:500">· ${fmt(v.date)}${v.stage ? ' · ' + esc(v.stage) : ''}</span></h3>
+    const can = batch && canSend(v);
+    return `${head}${batch ? `<label class="item" style="grid-template-columns:auto minmax(0,1fr) auto;${can ? 'cursor:pointer' : 'opacity:.55'}">${can ? `<input type="checkbox" class="bpick" data-id="${esc(v.id)}" ${batch.has(v.id) ? 'checked' : ''} style="width:22px;height:22px">` : '<span style="width:22px"></span>'}` : `<button class="item" data-act="report" data-id="${esc(v.id)}">`}<div><h3>${esc(f.name || '(deleted field)')} <span class="small muted" style="font-weight:500">· ${fmt(v.date)}${v.stage ? ' · ' + esc(v.stage) : ''}</span></h3>
       <div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${v.scout && S ? ' · ' + esc(v.scout) : ''}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'}` : ''}</div>
       <div class="small">${esc(iss.join(' · ')) || '<span class="muted">No issues recorded</span>'}</div>
-      ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 160))}${v.rec.length > 160 ? '…' : ''}</div>` : ''}</div><div style="display:grid;gap:4px;justify-items:end">${pill(v.action || 'none')}${S && store.mode === 'cloud' ? sendPill(v) : ''}</div></button>`; }).join('');
-  return `<div class="title"><h2>${S ? 'Scouting reports' : 'Your reports'}</h2><p class="muted" style="margin:0">${list.length} report${list.length === 1 ? '' : 's'}</p></div>
+      ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 160))}${v.rec.length > 160 ? '…' : ''}</div>` : ''}</div><div style="display:grid;gap:4px;justify-items:end">${pill(v.action || 'none')}${S && store.mode === 'cloud' ? sendPill(v) : ''}</div>${batch ? '</label>' : '</button>'}`; }).join('');
+  const sendable = list.filter(canSend);
+  const boss = S && isBoss() && store.mode === 'cloud';
+  return `<div class="title"><h2>${S ? 'Scouting reports' : 'Your reports'}</h2><div class="row"><p class="muted" style="margin:0">${list.length} report${list.length === 1 ? '' : 's'}</p>${boss && !batch ? `<button class="btn sm go" data-act="batchStart">Send to growers…</button>` : ''}</div></div>
+  ${batch ? `<div class="sec" style="border-left:5px solid var(--green, #2e7d32);margin-bottom:10px;position:sticky;top:0;z-index:5"><b>Send reports to growers</b>
+    <p class="small muted" style="margin:4px 0 8px">Tick the reports to send, or use the filters below (grower, season, status) and pick all. Scout reports you tick are approved as they're sent. Reports already sent, or on fields with no grower, can't be ticked.</p>
+    <div class="row"><button class="btn sm" data-act="batchAll">Pick all ${sendable.length} shown</button><button class="btn sm" data-act="batchNone">Clear</button><span style="flex:1"></span><button class="btn go" data-act="batchSend" id="bsend" ${batch.size ? '' : 'disabled'}>Send ${batch.size} report${batch.size === 1 ? '' : 's'}</button><button class="btn" data-act="batchStop">Cancel</button></div></div>` : ''}
   <div class="row" style="margin-bottom:10px"><input id="rq" type="search" placeholder="Search field, issue, recommendation…" value="${esc(rf.q)}" style="flex:2 1 220px" aria-label="Search reports">
     <select id="ry" style="flex:0 1 auto;width:auto" aria-label="Season"><option value="all" ${yr === 'all' ? 'selected' : ''}>All seasons</option>${yrs.map(y => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y} season</option>`).join('')}</select>
     ${S ? `<select id="rg" style="flex:1 1 160px;width:auto" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === rf.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
@@ -839,6 +849,7 @@ function noteCard(n, showCtx = true) {
     ${isBoss() ? `<button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button>` : ''}</div>`;
 }
 function fieldJournal(f) {
+  if (!isBoss()) { const wo = watchOuts(f.id); return wo.length ? `<div class="sec"><h2>Watch-outs</h2><div class="list">${wo.map(n => noteCard(n, false)).join('')}</div></div>` : ''; }
   const all = noteList(n => n.kind === 'field' && n.fieldId === f.id), wo = all.filter(n => n.watch), rest = all.filter(n => !n.watch);
   const vars = Object.entries(f.years || {}).filter(([, v]) => v?.variety).map(([y, v]) => `${y}: ${cropLabel(v.crop)} ${v.variety}`);
   return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Field journal</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="field:${esc(f.id)}">+ Add note</button>` : ''}</div>
@@ -847,6 +858,7 @@ function fieldJournal(f) {
     ${vars.length ? `<p class="small" style="margin:10px 0 0"><b>Varieties grown here:</b> ${esc(vars.join(' · '))}</p>` : ''}</div>`;
 }
 function farmNotesSec(g) {
+  if (!isBoss()) return '';
   const ns = noteList(n => n.kind === 'farm' && n.growerId === g.id), farms = ['', ...(g.farms || [])];
   const groups = farms.map(fm => [fm, ns.filter(n => (n.farm || '') === fm)]).filter(([, l]) => l.length);
   return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Farm notes</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="farm:${esc(g.id)}">+ Add farm note</button>` : ''}</div>
@@ -864,6 +876,7 @@ function varietySummary() {
 }
 let jtab = 'all', jq = '';
 function journalView() {
+  if (!isBoss()) { view = { name: 'home' }; return home(); }
   const tabs = [['all', 'All'], ['watch', 'Watch-outs'], ['field', 'Fields'], ['farm', 'Farms'], ['variety', 'Varieties'], ['general', 'General']];
   const match = n => !jq || [n.text, n.title, noteContext(n), ...(n.tags || [])].join(' ').toLowerCase().includes(jq.toLowerCase());
   let body;
@@ -1070,7 +1083,14 @@ const acts = {
   done: id => { put('visits', { ...visits.get(id), followDone: true }); toast('Follow-up cleared'); render(); },
   copy: async id => { try { await navigator.clipboard.writeText(reportText(visits.get(id))); toast('Report copied — paste into a text or email'); } catch { toast('Copy was blocked'); } },
   shareRep: id => shareReport(id),
-  sendRep: id => { const v = visits.get(id); if (!v || !isBoss()) return; const gid = v.growerId || fields.get(v.fieldId)?.growerId || ''; put('visits', { ...v, growerId: gid, shared: true, sharedAt: new Date().toISOString(), sharedBy: user?.email || '', review: v.review ? 'approved' : v.review, approvedAt: v.review ? new Date().toISOString() : v.approvedAt }); toast(`Sent to ${growerRecs.get(gid)?.name || 'the grower'}`); render(); },
+  sendRep: id => { const v = visits.get(id); if (!v || !isBoss()) return; const o = sentVersion(v); put('visits', o); toast(`Sent to ${growerRecs.get(o.growerId)?.name || 'the grower'}`); render(); },
+  batchStart: () => { batch = new Set(); render(); },
+  batchStop: () => { batch = null; render(); },
+  batchNone: () => { batch = new Set(); render(); },
+  batchAll: () => { document.querySelectorAll('.bpick').forEach(c => batch.add(c.dataset.id)); render(); },
+  batchSend: () => { if (!batch?.size || !isBoss()) return; const gs = new Set(); let n = 0;
+    batch.forEach(id => { const v = visits.get(id); if (!v || !canSend(v)) return; const o = sentVersion(v); put('visits', o); gs.add(o.growerId); n++; });
+    batch = null; render(); toast(`Sent ${n} report${n === 1 ? '' : 's'} to ${gs.size} grower${gs.size === 1 ? '' : 's'}`); },
   approveOnly: id => { const v = visits.get(id); if (!v) return; put('visits', { ...v, review: 'approved', approvedAt: new Date().toISOString() }); toast('Approved — not sent to the grower'); render(); },
   unshareRep: id => { if (armed !== 'u' + id) { armed = 'u' + id; render(); return; } armed = null; const v = visits.get(id); put('visits', { ...v, shared: false }); toast('The grower no longer sees this report'); render(); },
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
@@ -1081,7 +1101,7 @@ const acts = {
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
   declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
   showPending: () => { rf.status = 'r:pending'; rf.year = 'all'; render(); },
-  journal: () => go({ name: 'journal' }), reports: () => go({ name: 'reports' }),
+  journal: () => go({ name: 'journal' }), reports: () => { batch = null; go({ name: 'reports' }); },
   obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
     const el = document.getElementById('v_journal'); if (el) { el.value = (el.value ? el.value + '\n' : '') + t; el.focus(); } },
   repToJournal: id => { const v = visits.get(id); if (!v || !isBoss()) return;
@@ -1117,6 +1137,7 @@ document.addEventListener('submit', e => {
 app.addEventListener('input', e => { if (e.target.id === 'rq') { rf.q = e.target.value; render(); const q = document.getElementById('rq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 app.addEventListener('change', async e => {
   const id = e.target.id;
+  if (e.target.classList.contains('bpick') && batch) { e.target.checked ? batch.add(e.target.dataset.id) : batch.delete(e.target.dataset.id); const b = document.getElementById('bsend'); if (b) { b.disabled = !batch.size; b.textContent = `Send ${batch.size} report${batch.size === 1 ? '' : 's'}`; } return; }
   if (id === 'fg') { filter.grower = e.target.value; render(); }
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
@@ -1195,7 +1216,8 @@ function subscribeAll() {
     return;
   }
   subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('Grower records need the new Firebase rules — see the update steps'); }));
-  subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }));
+  // Scouts only get the watch-outs; the rest of the journal is yours alone.
+  subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }, me.role === 'owner' ? [] : [['watch', '==', true]]));
   if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('requests', rows => { requests.clear(); rows.forEach(r => requests.set(r.id, r)); badge(); if (view.name === 'settings') render(); }, () => {}));
   if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('members', rows => { members.clear(); rows.forEach(r => members.set(r.id, r)); if (['settings', 'grower', 'growers'].includes(view.name)) render(); }, () => {}));
 }

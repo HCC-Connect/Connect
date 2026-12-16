@@ -1,5 +1,5 @@
 // Keeps Field Scout working without signal: the app itself, its libraries, and map imagery.
-const SHELL = 'fs-shell-v20', LIB = 'fs-lib-v1', TILES = 'fs-tiles-v2';
+const SHELL = 'fs-shell-v21', LIB = 'fs-lib-v1', TILES = 'fs-tiles-v2';
 const FILES = ['./', 'index.html', 'app.js', 'store.js', 'mapview.js', 'geo.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/logo.png'];
 const TILE_HOSTS = ['basemap.nationalmap.gov', 'imagery.nationalmap.gov', 'carto.nationalmap.gov', 'gis.blm.gov'];
 const LIB_HOSTS = ['unpkg.com', 'www.gstatic.com', 'fonts.googleapis.com', 'fonts.gstatic.com', 'cdnjs.cloudflare.com'];
