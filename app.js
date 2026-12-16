@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16k'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16l'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -59,7 +59,8 @@ fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Pro
 /* ---------- state ---------- */
 let store = null, user = null, denied = false;
 const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map();
-const MAPS = { fields, visits, members, growers: growerRecs, notes };
+const requests = new Map();
+const MAPS = { fields, visits, members, growers: growerRecs, notes, requests };
 const loaded = { fields: false, visits: false, growers: false }, fromServer = {}, pendingCols = new Set();
 /* ---------- who is signed in: owner, scout or grower ---------- */
 let me = { role: 'owner' };
@@ -160,9 +161,30 @@ function gateView() {
   if (!user) return authView();
   if (!user.verified) return `<div class="auth sec"><h2>Check your email</h2><p>We sent a verification link to <b>${esc(user.email)}</b>. Open it, then come back here.</p>
     <div class="row"><button class="btn go" data-act="verified">I've verified my email</button><button class="btn" data-act="resend">Send it again</button><button class="btn" data-act="signOut">Sign out</button></div></div>`;
-  if (denied) return `<div class="auth sec"><h2>Almost there</h2><p>You're signed in as <b>${esc(user.email)}</b>, but this account isn't on the team yet. Ask the account owner to add this email under Settings → Team, then tap Try again.</p>
-    <div class="row"><button class="btn go" data-act="retry">Try again</button><button class="btn" data-act="signOut">Sign out</button></div></div>`;
+  if (denied) return accessView();
   return '';
+}
+// Someone signed in who hasn't been given access: they can ask for it, and the owner approves it in Settings.
+let myReq;   // undefined = not checked yet, null = none sent
+function accessView() {
+  if (myReq === undefined && store.mode === 'cloud') { myReq = 'loading'; store.get('requests', (user.email || '').toLowerCase()).then(r => { myReq = r || null; render(); }).catch(() => { myReq = null; render(); }); }
+  const head = `<p>You're signed in as <b>${esc(user.email)}</b>, but this account doesn't have access yet.</p>`;
+  const btns = `<div class="row" style="margin-top:12px"><button class="btn go" data-act="retry">Check again</button><button class="btn" data-act="signOut">Sign out</button></div>`;
+  if (myReq === 'loading') return `<div class="auth sec"><h2>Almost there</h2>${head}<p class="muted">Checking…</p></div>`;
+  if (myReq && myReq.status === 'declined') return `<div class="auth sec"><h2>Access not approved</h2>${head}<p>Hoversten Crop Consulting didn't approve this request. If you think that's a mistake, contact them directly.</p>${btns}</div>`;
+  if (myReq) return `<div class="auth sec"><h2>Request sent</h2>${head}<p>Your request went to Hoversten Crop Consulting on ${fmt((myReq.at || '').slice(0, 10))}. Once it's approved, tap <b>Check again</b>.</p>${btns}</div>`;
+  return `<form id="rform" class="auth sec"><h2>Request access</h2>${head}
+    <p class="small muted">Tell Hoversten Crop Consulting who you are, and they'll set up your account.</p>
+    <label for="r_name">Your name</label><input id="r_name" required autocomplete="name">
+    <label for="r_farm" style="margin-top:10px">Farm or business</label><input id="r_farm" placeholder="e.g. Olson Farms">
+    <label for="r_kind" style="margin-top:10px">I am a…</label><select id="r_kind"><option value="grower">Grower</option><option value="scout">Scout / employee</option></select>
+    <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Send request</button><button class="btn" type="button" data-act="signOut">Sign out</button></div></form>`;
+}
+function sendRequest() {
+  const v = id => document.getElementById(id).value.trim();
+  if (!v('r_name')) { toast('Add your name'); return; }
+  const r = { id: (user.email || '').toLowerCase(), email: user.email, name: v('r_name'), farm: v('r_farm'), kind: v('r_kind'), status: 'pending', at: new Date().toISOString() };
+  put('requests', r); myReq = r; render(); toast('Request sent');
 }
 function authView() {
   const mode = view.auth || 'in';
@@ -709,8 +731,13 @@ function settings() {
     <p class="small" id="syncmsg">${pendingCols.size ? 'Some changes are waiting for signal to sync.' : navigator.onLine ? 'Everything is synced.' : 'Offline — changes are saved here and will sync later.'}</p>
     <div class="row"><button class="btn" data-act="syncNow">Check sync</button><button class="btn" data-act="signOut">Sign out</button></div>` :
     `<p style="margin-top:0"><b>This device only.</b> Data is saved on this device and doesn't sync. To sync between devices, add your Firebase settings to <code>config.js</code> (see the setup guide).</p>`}</div>
+  ${cloud && owner && [...requests.values()].some(r => r.status === 'pending') ? `<div class="sec" style="border-color:var(--straw)"><h2>Access requests</h2><p class="small" style="margin-top:0">These people signed up and asked for access. Approve them as a scout or as one of your growers, or decline.</p>
+    <div class="list">${[...requests.values()].filter(r => r.status === 'pending').sort((a, b) => (a.at || '').localeCompare(b.at || '')).map(r => `<div class="item" style="grid-template-columns:minmax(0,1fr)"><div><b>${esc(r.name || r.id)}</b> <span class="small muted">${esc(r.id)}${r.farm ? ' · ' + esc(r.farm) : ''} · says they're a ${r.kind === 'scout' ? 'scout / employee' : 'grower'} · ${fmt((r.at || '').slice(0, 10))}</span></div>
+      <div class="row"><select class="rq-type" data-id="${esc(r.id)}" style="width:auto;flex:1 1 220px" aria-label="Approve as"><option value="scout" ${r.kind === 'scout' ? 'selected' : ''}>Approve as scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${r.kind !== 'scout' && (g.name || '').toLowerCase() === (r.farm || '').toLowerCase() ? 'selected' : ''}>Approve as grower: ${esc(g.name)}</option>`).join('')}</select>
+      <button class="btn sm go" data-act="approveReq" data-id="${esc(r.id)}">Approve</button><button class="btn sm warn" data-act="declineReq" data-id="${esc(r.id)}">${armed === 'r' + r.id ? 'Tap again' : 'Decline'}</button></div></div>`).join('')}</div>
+    ${!growerList().length ? '<p class="small muted">To approve a grower, add their grower record first (Growers tab).</p>' : ''}</div>` : ''}
   ${cloud && owner ? `<div class="sec"><h2>Team and grower access</h2><p class="small" style="margin-top:0"><b>Scouts</b> see and edit everything in HoverView. <b>Growers</b> sign in to HCC Connect and see only their own fields. Either one creates their own password on the sign-in screen with the email you add here.</p>
-    <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}<div class="small muted">${roleLabel(m)}</div></div><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
+    <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}<div class="small muted">${roleLabel(m)}</div></div><div class="row"><select class="m-type" data-id="${esc(m.id)}" style="width:auto" aria-label="Account type for ${esc(m.id)}"><option value="scout" ${m.role !== 'grower' ? 'selected' : ''}>Scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${m.role === 'grower' && m.growerId === g.id ? 'selected' : ''}>Grower: ${esc(g.name)}</option>`).join('')}</select><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
     <form id="mform" class="row" style="margin-top:10px"><input id="m_email" type="email" placeholder="name@example.com" style="flex:2 1 220px" aria-label="Email to add">
       <select id="m_role" style="flex:1 1 120px" aria-label="Account type"><option value="scout">Scout</option><option value="grower">Grower</option></select>
       <select id="m_gid" style="flex:1 1 180px" aria-label="Which grower" hidden>${growerList().map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>
@@ -1026,6 +1053,10 @@ const acts = {
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
   printRep: async () => { await Promise.all([...document.querySelectorAll('.rep img[data-photo]')].map(async i => { if (!i.src) { const d = await photoData(i.dataset.photo); if (d) i.src = d; } })); window.print(); },
+  approveReq: id => { const r = requests.get(id), sel = document.querySelector(`.rq-type[data-id="${CSS.escape(id)}"]`); if (!r || !sel) return;
+    const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
+    toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
+  declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
   journal: () => go({ name: 'journal' }), reports: () => go({ name: 'reports' }),
   obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
     const el = document.getElementById('v_journal'); if (el) { el.value = (el.value ? el.value + '\n' : '') + t; el.focus(); } },
@@ -1050,6 +1081,7 @@ document.addEventListener('submit', e => {
   if (id === 'fform') saveField(); else if (id === 'vform') saveVisit(); else if (id === 'bform') saveBulk(); else if (id === 'authform') submitAuth();
   else if (id === 'gform') saveGrower();
   else if (id === 'nform') saveNote();
+  else if (id === 'rform') sendRequest();
   else if (id === 'mform') {
     const em = document.getElementById('m_email').value.trim().toLowerCase(), role = document.getElementById('m_role')?.value || 'scout', gid = document.getElementById('m_gid')?.value || '';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast('Enter an email address'); return; }
@@ -1064,6 +1096,7 @@ app.addEventListener('change', async e => {
   if (id === 'fg') { filter.grower = e.target.value; render(); }
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
+  if (e.target.classList.contains('m-type')) { const em = e.target.dataset.id, old = members.get(em); if (old) { const m = memberFrom(em, e.target.value, old); put('members', m); toast(`${em} is now ${m.role === 'grower' ? 'a grower account for ' + m.growerName : 'a scout'}`); render(); } }
   if (id === 'ry') { rf.year = e.target.value; render(); } if (id === 'rg') { rf.grower = e.target.value; render(); } if (id === 'rs') { rf.status = e.target.value; render(); }
   if (id === 'n_grower') { const g = growerRecs.get(e.target.value); const dl = document.getElementById('nfarms'); if (dl) dl.innerHTML = (g?.farms || []).map(x => `<option value="${esc(x)}">`).join(''); }
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
@@ -1109,6 +1142,9 @@ function onData(col, map) {
   };
 }
 let subs = [];
+const memberFrom = (email, val, extra = {}) => { const gid = val.startsWith('g:') ? val.slice(2) : ''; return { ...extra, id: email, role: gid ? 'grower' : 'scout', ...(gid ? { growerId: gid, growerName: growerRecs.get(gid)?.name || '' } : { growerId: '', growerName: '' }) }; };
+// A dot on the Settings button while access requests are waiting.
+function badge() { const b = document.getElementById('n-settings'), n = [...requests.values()].filter(r => r.status === 'pending').length; if (b) { b.textContent = n ? `⚙ ${n}` : '⚙'; b.title = n ? `${n} access request${n === 1 ? '' : 's'} waiting` : 'Settings'; } }
 // Owner has no team entry; scouts and growers do. Remembered on the device so it works offline.
 async function whoAmI() {
   if (store.mode !== 'cloud') { me = { role: 'owner' }; return; }
@@ -1122,7 +1158,7 @@ function subscribeAll() {
   const err = e => {
     if (e?.code === 'permission-denied') {
       // Access was removed (or never given): erase the offline copy on this device, unless unsynced changes are waiting.
-      if (!pendingCols.size && store.wipe) { fields.clear(); visits.clear(); growerRecs.clear(); store.wipe(); }
+      if (!pendingCols.size && store.wipe && (fields.size || visits.size)) { fields.clear(); visits.clear(); growerRecs.clear(); notes.clear(); store.wipe(); }
       denied = true; render();
     } else toast('Sync problem: ' + (e?.message || e));
   };
@@ -1133,8 +1169,9 @@ function subscribeAll() {
     store.get('growers', me.growerId).then(g => { if (g) { growerRecs.set(g.id, g); render(); } }).catch(() => {});
     return;
   }
-  subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied') toast('Grower records need the new Firebase rules — see the update steps'); }));
-  subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied') toast('The journal needs the updated Firebase rules — see the update steps'); }));
+  subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('Grower records need the new Firebase rules — see the update steps'); }));
+  subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }));
+  if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('requests', rows => { requests.clear(); rows.forEach(r => requests.set(r.id, r)); badge(); if (view.name === 'settings') render(); }, () => {}));
   if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('members', rows => { members.clear(); rows.forEach(r => members.set(r.id, r)); if (['settings', 'grower', 'growers'].includes(view.name)) render(); }, () => {}));
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
