@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16l'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16m'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -72,6 +72,7 @@ let maps = [], cleanups = [], tool = null;
 const mapState = { draw: null, spots: true, panel: null, saving: null, locate: false };
 
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
+const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -139,7 +140,7 @@ function render() {
 function draw() {
   teardown();
   ['map', 'home', 'reports', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
-  const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st);
+  const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st); badge();
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
@@ -467,7 +468,7 @@ function saveField() {
   delete o.crop; delete o.variety; delete o.planted;
   if (document.getElementById('f_current')?.checked === false) o.inactive = true; else delete o.inactive;
   o.legalText = g('legalText'); if (!o.legalText) delete o.legalText;
-  if (base.growerId !== o.growerId) fieldVisits(o.id).forEach(v => put('visits', { ...v, growerId: o.growerId }));
+  if (base.growerId !== o.growerId) fieldVisits(o.id).forEach(v => put('visits', isBoss() ? { ...v, growerId: o.growerId } : { ...v, growerId: o.growerId, shared: false, review: 'pending' }));
   if (!view.geom) { o.lat = g('lat'); o.lng = g('lng'); }
   if (view.geom) { const c = Geo.centroid(view.geom); o.geom = JSON.stringify(view.geom); o.lat = c[1].toFixed(6); o.lng = c[0].toFixed(6); }
   if (!o.name) { toast('Give the field a name'); return; }
@@ -500,12 +501,12 @@ function visitForm() {
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
     <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
     <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
-  <div class="sec"><h2>Surrounding fields</h2><p class="small muted" style="margin:0 0 8px">What's next to this field on each side, for spray planning with the wind. Crops carry over from your last visit this season. Comments stay internal (left off grower and printed reports); tick Journal to also save one to this field's journal.</p>
+  <div class="sec"><h2>Surrounding fields</h2><p class="small muted" style="margin:0 0 8px">What's next to this field on each side, for spray planning with the wind. Crops carry over from your last visit this season. Comments stay internal (left off grower and printed reports)${isBoss() ? "; tick Journal to also save one to this field's journal" : ''}.</p>
     <datalist id="aroundList">${AROUND.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
     ${DIRS.map(([k, l]) => { const x = d.nbrs?.[k] || {}; return `<div class="nbr" data-dir="${k}"><b style="align-self:center">${l}</b>
       <input class="n-crop" list="aroundList" value="${esc(x.crop || '')}" placeholder="Crop or land use" aria-label="${l} crop">
       <input class="n-note" value="${esc(x.note || '')}" placeholder="Comment, e.g. Cercospora heavy" aria-label="${l} comment">
-      <label class="chk"><input type="checkbox" class="n-j" ${x.j ? 'checked' : ''}> Journal</label></div>`; }).join('')}</div>
+      ${isBoss() ? `<label class="chk"><input type="checkbox" class="n-j" ${x.j ? 'checked' : ''}> Journal</label>` : '<span></span>'}</div>`; }).join('')}</div>
   <div class="sec"><h2>Photos</h2>${fileBtn('v_photo', '📷 Add photos')}<span id="upmsg" class="small muted"></span>
     <div class="thumbs" id="thumbs">${d.photos.map(thumb).join('')}</div></div>
   <div class="sec"><h2>Recommendation</h2><div class="grid" style="margin-bottom:10px">
@@ -514,7 +515,7 @@ function visitForm() {
     <div class="row small" style="margin-bottom:10px">Quick follow-up: ${[3, 5, 7, 14].map(n => `<button type="button" class="btn sm" data-act="fu" data-id="${n}">+${n} days</button>`).join('')}</div>
     <label for="v_rec">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
-  ${(() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
+  ${!isBoss() ? '' : (() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
     <p class="small muted" style="margin:0 0 8px">Anything worth remembering about this field beyond this season. Saved to the field's journal with the visit.</p>
     <textarea id="v_journal" style="min-height:70px" placeholder="e.g. Waterhemp escapes again on the west headland; consider a layered residual next year">${esc(jn?.text || '')}</textarea>
     <label style="display:flex;gap:8px;align-items:center;margin-top:8px;color:inherit;font-weight:500"><input type="checkbox" id="v_jwatch" ${jn?.watch ? 'checked' : ''}> Watch-out (keep at the top of the field's journal)</label></div>`; })()}
@@ -542,7 +543,7 @@ function readVisit() {
   Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: g('v_scout'), stand: g('v_stand'), cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), rec: g('v_rec'), notes: g('v_notes') });
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
-  const nb = {}; document.querySelectorAll('[data-dir]').forEach(r => { const c = r.querySelector('.n-crop').value.trim(), n = r.querySelector('.n-note').value.trim(), j = r.querySelector('.n-j').checked; if (c || n) nb[r.dataset.dir] = { crop: c, note: n, j }; }); if (document.querySelector('[data-dir]')) draft.nbrs = nb;
+  const nb = {}; document.querySelectorAll('[data-dir]').forEach(r => { const c = r.querySelector('.n-crop').value.trim(), n = r.querySelector('.n-note').value.trim(), j = !!r.querySelector('.n-j')?.checked; if (c || n) nb[r.dataset.dir] = { crop: c, note: n, j }; }); if (document.querySelector('[data-dir]')) draft.nbrs = nb;
 }
 let vmap = null, pinLayer = null;
 function bindVisit() {
@@ -611,18 +612,20 @@ function saveVisit() {
   try { localStorage.setItem('fs:scout', draft.scout); } catch {}
   filter.lastField = draft.fieldId;
   // The visit's journal box becomes (or updates) a note in that field's journal, linked back to this visit.
-  const jt = (document.getElementById('v_journal')?.value || '').trim(), jw = !!document.getElementById('v_jwatch')?.checked;
+  const boss = isBoss(), jt = boss ? (document.getElementById('v_journal')?.value || '').trim() : '', jw = !!document.getElementById('v_jwatch')?.checked;
   const jn = draft.journalNoteId ? notes.get(draft.journalNoteId) : null;
-  if (jt) {
+  // Scouts' reports wait for the owner's approval; editing one takes it back from the grower until it's approved again.
+  if (!boss && store.mode === 'cloud') { const wasShared = draft.shared; draft.shared = false; draft.review = 'pending'; draft.submittedBy = user?.email || ''; draft.submitted = new Date().toISOString(); if (wasShared) toast('This report goes back for approval before the grower sees the changes'); }
+  if (!boss) {} else if (jt) {
     const n = { ...(jn || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, text: jt, watch: jw, date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() };
     put('notes', n); draft.journalNoteId = n.id;
   } else if (jn) { del('notes', jn.id); delete draft.journalNoteId; }
   // Ticked neighbor comments go to the field journal as one note linked to this visit.
-  const nj = DIRS.filter(([k]) => draft.nbrs?.[k]?.j && draft.nbrs[k].note).map(([k, l]) => `${l}${draft.nbrs[k].crop ? ' (' + draft.nbrs[k].crop + ')' : ''}: ${draft.nbrs[k].note}`);
+  const nj = !boss ? [] : DIRS.filter(([k]) => draft.nbrs?.[k]?.j && draft.nbrs[k].note).map(([k, l]) => `${l}${draft.nbrs[k].crop ? ' (' + draft.nbrs[k].crop + ')' : ''}: ${draft.nbrs[k].note}`);
   const old = draft.nbrNoteId ? notes.get(draft.nbrNoteId) : null;
-  if (nj.length) { const n = { ...(old || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, title: 'Neighboring fields', text: 'Neighboring fields — ' + nj.join('; '), date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() }; put('notes', n); draft.nbrNoteId = n.id; }
+  if (!boss) {} else if (nj.length) { const n = { ...(old || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, title: 'Neighboring fields', text: 'Neighboring fields — ' + nj.join('; '), date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() }; put('notes', n); draft.nbrNoteId = n.id; }
   else if (old) { del('notes', old.id); delete draft.nbrNoteId; }
-  const v = draft; put('visits', v); toast(jt || nj.length ? 'Visit saved · note added to the field journal' : 'Visit saved'); go({ name: 'report', id: v.id });
+  const v = draft; put('visits', v); toast(!boss && store.mode === 'cloud' ? 'Visit saved · sent to Hoversten Crop Consulting for approval' : jt || nj.length ? 'Visit saved · note added to the field journal' : v.shared ? 'Visit saved · the grower sees the update' : 'Visit saved'); go({ name: 'report', id: v.id });
 }
 
 /* ---------- Report ---------- */
@@ -655,7 +658,8 @@ function report() {
   };
   if (!staff()) return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span><button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button></div><div class="rep">${reportBody(v, undefined, true)}</div>`;
   return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><button class="btn" data-act="reports">All reports</button><span style="flex:1"></span>
-    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="repToJournal" data-id="${esc(v.id)}">Add to journal</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
+    ${isBoss() ? `<button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn" data-act="shareRep" data-id="${esc(v.id)}">Save as file</button><button class="btn" data-act="repToJournal" data-id="${esc(v.id)}">Add to journal</button>` : '<button class="btn" data-act="printRep">Print</button>'}<button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
+  ${store.mode === 'cloud' ? sendBox(v) : ''}
   <div class="rep">${reportBody(v, undefined, true)}</div>
   ${v.notes ? `<div class="sec" style="margin-top:14px;max-width:900px"><h2 style="font-size:20px">Internal notes</h2><p style="margin:0;white-space:pre-wrap">${esc(v.notes)}</p></div>` : ''}
   <div class="row" style="margin-top:14px">${v.followUp && !v.followDone ? `<button class="btn" data-act="done" data-id="${esc(v.id)}">Mark follow-up done</button>` : ''}<button class="btn warn" data-act="delVisit" data-id="${esc(v.id)}">${armed === 'v' + v.id ? 'Tap again to delete' : 'Delete visit'}</button></div>`;
@@ -686,15 +690,30 @@ async function shareReport(id) {
   await shareFile(`Scouting report ${safe(f.name)} ${v.date}.html`, html, 'text/html');
 }
 
+// Where a report stands with the grower: waiting for approval, approved, or sent to their HCC Connect.
+function sendBox(v) {
+  const g = growerRecs.get(v.growerId || fields.get(v.fieldId)?.growerId), hasLogin = g && [...members.values()].some(m => m.role === 'grower' && m.growerId === g.id);
+  const who = v.submittedBy ? esc(members.get(v.submittedBy)?.name || v.submittedBy) : 'a scout';
+  const box = (color, inner) => `<div class="sec no-print" style="max-width:900px;margin-bottom:14px;border-left:5px solid ${color}">${inner}</div>`;
+  if (!isBoss()) return box(v.shared ? 'var(--green, #2e7d32)' : 'var(--straw, #e6bf45)', `<b>${v.shared ? `Sent to ${esc(g?.name || 'the grower')} on ${fmt((v.sharedAt || '').slice(0, 10))}` : v.review === 'approved' ? 'Approved — not sent to the grower' : 'Waiting for approval'}</b><div class="small muted">Hoversten Crop Consulting reviews scout reports and sends them to growers. Editing a sent report takes it back for approval.</div>`);
+  if (v.shared) return box('var(--green, #2e7d32)', `<div class="row" style="justify-content:space-between"><div><b>Sent to ${esc(g?.name || 'the grower')}</b> <span class="small muted">on ${fmt((v.sharedAt || '').slice(0, 10))}. They see it in HCC Connect${hasLogin ? '' : ' once they have a login (Settings → Team)'}. Changes you make show up for them right away.</span></div><button class="btn sm warn" data-act="unshareRep" data-id="${esc(v.id)}">${armed === 'u' + v.id ? 'Tap again' : 'Stop sharing'}</button></div>`);
+  if (!g) return box('#999', `<b>Not sent</b> <span class="small muted">This field isn't linked to a grower yet. Edit the field and pick its grower to send reports.</span>`);
+  const pend = v.review === 'pending';
+  return box(pend ? 'var(--straw, #e6bf45)' : '#999', `<div class="row" style="justify-content:space-between"><div><b>${pend ? `Waiting for your approval` : `Not sent to ${esc(g.name)}`}</b> <span class="small muted">${pend ? `Submitted by ${who}${v.submitted ? ' on ' + fmt(v.submitted.slice(0, 10)) : ''}. Edit anything first if needed.` : v.review === 'approved' ? 'Approved, kept internal.' : ''}${hasLogin ? '' : ` ${esc(g.name)} doesn't have an HCC Connect login yet — add one in Settings → Team.`}</span></div>
+    <div class="row"><button class="btn sm go" data-act="sendRep" data-id="${esc(v.id)}">${pend ? 'Approve & send to grower' : 'Send to grower'}</button>${pend ? `<button class="btn sm" data-act="approveOnly" data-id="${esc(v.id)}">Approve, don't send</button>` : ''}</div></div>`);
+}
+
 /* ---------- Follow-ups ---------- */
 /* ---------- Reports: every scouting report in one list ---------- */
 const rf = { q: '', grower: '', status: '', year: '' };
+const sendState = v => v.shared ? 'sent' : v.review === 'pending' ? 'pending' : 'not';
+const sendPill = v => { const s = sendState(v); return s === 'sent' ? '<span class="small" style="color:var(--green, #2e7d32);font-weight:600">✓ Sent to grower</span>' : s === 'pending' ? '<span class="small" style="color:#9a6b00;font-weight:600">Waiting for approval</span>' : '<span class="small muted">Not sent</span>'; };
 function reportsView() {
   const yr = rf.year || season, S = staff();
   const yrs = [...new Set([...visits.values()].map(v => yearOf(v.date)).concat([season]))].sort().reverse();
   const gs = [...new Set([...visits.values()].map(v => fields.get(v.fieldId)?.grower).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const txt = v => { const f = fields.get(v.fieldId) || {}; return [f.name, f.grower, f.farm, v.stage, v.scout, v.rec, ...(v.obs || []).map(o => o.issue + ' ' + (o.note || ''))].join(' ').toLowerCase(); };
-  const list = [...visits.values()].filter(v => (yr === 'all' || yearOf(v.date) === yr) && (!rf.grower || fields.get(v.fieldId)?.grower === rf.grower) && (!rf.status || (v.action || 'none') === rf.status) && (!rf.q || txt(v).includes(rf.q.toLowerCase())))
+  const list = [...visits.values()].filter(v => (yr === 'all' || yearOf(v.date) === yr) && (!rf.grower || fields.get(v.fieldId)?.grower === rf.grower) && (!rf.status || (rf.status.startsWith('r:') ? sendState(v) === rf.status.slice(2) : (v.action || 'none') === rf.status)) && (!rf.q || txt(v).includes(rf.q.toLowerCase())))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || '').localeCompare(a.updated || ''));
   let month = '';
   const rows = list.map(v => { const f = fields.get(v.fieldId) || {}, m = (v.date || '').slice(0, 7), head = m !== month ? (month = m, `<h3 style="font-size:20px;margin:14px 0 6px">${new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>`) : '';
@@ -702,12 +721,13 @@ function reportsView() {
     return `${head}<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(f.name || '(deleted field)')} <span class="small muted" style="font-weight:500">· ${fmt(v.date)}${v.stage ? ' · ' + esc(v.stage) : ''}</span></h3>
       <div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${v.scout && S ? ' · ' + esc(v.scout) : ''}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'}` : ''}</div>
       <div class="small">${esc(iss.join(' · ')) || '<span class="muted">No issues recorded</span>'}</div>
-      ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 160))}${v.rec.length > 160 ? '…' : ''}</div>` : ''}</div>${pill(v.action || 'none')}</button>`; }).join('');
+      ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 160))}${v.rec.length > 160 ? '…' : ''}</div>` : ''}</div><div style="display:grid;gap:4px;justify-items:end">${pill(v.action || 'none')}${S && store.mode === 'cloud' ? sendPill(v) : ''}</div></button>`; }).join('');
   return `<div class="title"><h2>${S ? 'Scouting reports' : 'Your reports'}</h2><p class="muted" style="margin:0">${list.length} report${list.length === 1 ? '' : 's'}</p></div>
   <div class="row" style="margin-bottom:10px"><input id="rq" type="search" placeholder="Search field, issue, recommendation…" value="${esc(rf.q)}" style="flex:2 1 220px" aria-label="Search reports">
     <select id="ry" style="flex:0 1 auto;width:auto" aria-label="Season"><option value="all" ${yr === 'all' ? 'selected' : ''}>All seasons</option>${yrs.map(y => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y} season</option>`).join('')}</select>
     ${S ? `<select id="rg" style="flex:1 1 160px;width:auto" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === rf.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
-    <select id="rs" style="flex:0 1 auto;width:auto" aria-label="Status"><option value="">Any status</option>${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === rf.status ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div>
+    <select id="rs" style="flex:0 1 auto;width:auto" aria-label="Status"><option value="">Any status</option>${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === rf.status ? 'selected' : ''}>${l}</option>`).join('')}${store.mode === 'cloud' ? [['pending', 'Waiting for approval'], ['sent', 'Sent to grower'], ['not', 'Not sent']].map(([k, l]) => `<option value="r:${k}" ${'r:' + k === rf.status ? 'selected' : ''}>${l}</option>`).join('') : ''}</select>` : ''}</div>
+  ${S && isBoss() && store.mode === 'cloud' && rf.status !== 'r:pending' && (() => { const n = [...visits.values()].filter(v => v.review === 'pending').length; return n ? `<div class="sec" style="border-left:5px solid var(--straw, #e6bf45);margin-bottom:10px"><div class="row" style="justify-content:space-between"><b>${n} scout report${n === 1 ? '' : 's'} waiting for your approval</b><button class="btn sm go" data-act="showPending">Review</button></div></div>` : ''; })()}
   <div class="list">${rows || `<div class="empty"><h2>No reports${rf.q || rf.grower || rf.status ? ' match' : ' yet'}</h2><p class="muted">${S ? 'Scouting visits show up here as soon as they are saved.' : 'Reports appear here as Hoversten Crop Consulting shares them.'}</p></div>`}</div>`;
 }
 function follow() {
@@ -816,12 +836,12 @@ function noteCard(n, showCtx = true) {
       ${n.title && n.kind !== 'general' ? `<b>${esc(n.title)}</b>` : n.kind === 'general' && showCtx ? '' : n.title ? `<b>${esc(n.title)}</b>` : ''}
       <div style="white-space:pre-wrap;margin-top:2px">${n.watch ? '<b style="color:var(--red)">⚠ Watch-out · </b>' : ''}${esc(long ? n.text.slice(0, 420) + '…' : n.text)}</div>
       <div class="small muted" style="margin-top:4px">${n.visitId && visits.has(n.visitId) ? `<a href="#" data-act="report" data-id="${esc(n.visitId)}">From scouting visit</a> · ` : ''}${fmt(n.date)}${n.season ? ' · ' + esc(n.season) + ' season' : ''}${n.by ? ' · ' + esc(n.by) : ''}${(n.tags || []).length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</div></div>
-    <button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button></div>`;
+    ${isBoss() ? `<button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button>` : ''}</div>`;
 }
 function fieldJournal(f) {
   const all = noteList(n => n.kind === 'field' && n.fieldId === f.id), wo = all.filter(n => n.watch), rest = all.filter(n => !n.watch);
   const vars = Object.entries(f.years || {}).filter(([, v]) => v?.variety).map(([y, v]) => `${y}: ${cropLabel(v.crop)} ${v.variety}`);
-  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Field journal</h2><button class="btn sm go" data-act="newNote" data-id="field:${esc(f.id)}">+ Add note</button></div>
+  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Field journal</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="field:${esc(f.id)}">+ Add note</button>` : ''}</div>
     <p class="small muted" style="margin:0 0 8px">Long-term notes on this field across every season. Mark a note as a watch-out to keep it at the top and see it when you scout here.</p>
     <div class="list">${[...wo, ...rest].map(n => noteCard(n, false)).join('') || '<p class="small muted" style="margin:0">No notes yet.</p>'}</div>
     ${vars.length ? `<p class="small" style="margin:10px 0 0"><b>Varieties grown here:</b> ${esc(vars.join(' · '))}</p>` : ''}</div>`;
@@ -829,7 +849,7 @@ function fieldJournal(f) {
 function farmNotesSec(g) {
   const ns = noteList(n => n.kind === 'farm' && n.growerId === g.id), farms = ['', ...(g.farms || [])];
   const groups = farms.map(fm => [fm, ns.filter(n => (n.farm || '') === fm)]).filter(([, l]) => l.length);
-  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Farm notes</h2><button class="btn sm go" data-act="newNote" data-id="farm:${esc(g.id)}">+ Add farm note</button></div>
+  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Farm notes</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="farm:${esc(g.id)}">+ Add farm note</button>` : ''}</div>
     <p class="small muted" style="margin:0 0 8px">Setup, monitor and equipment info, and practices specific to ${esc(g.name)}'s farms.</p>
     ${groups.map(([fm, l]) => `<h3 style="font-size:20px;margin:10px 0 6px">${esc(fm || 'Whole operation')}</h3><div class="list">${l.map(n => noteCard(n, false)).join('')}</div>`).join('') || '<p class="small muted" style="margin:0">No farm notes yet.</p>'}</div>`;
 }
@@ -852,7 +872,7 @@ function journalView() {
     body = vs.map(v => { const rated = v.notes.filter(n => n.rating), avg = rated.length ? rated.reduce((t, n) => t + n.rating, 0) / rated.length : 0;
       const yrs = [...new Set(v.grown.map(g => g.y))].sort().reverse();
       return `<div class="sec" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div><h3 style="font-size:22px">${esc(v.name)}</h3><div class="small muted">${esc(cropLabel(v.crop) || 'Crop not set')}${avg ? ` · ${avg.toFixed(1)} ★ from ${rated.length} rating${rated.length === 1 ? '' : 's'}` : ''}</div></div>
-        <button class="btn sm" data-act="newNote" data-id="variety:${esc(v.crop || '')}:${esc(v.name)}">+ Note</button></div>
+        ${isBoss() ? `<button class="btn sm" data-act="newNote" data-id="variety:${esc(v.crop || '')}:${esc(v.name)}">+ Note</button>` : ''}</div>
         ${yrs.length ? `<p class="small" style="margin:8px 0"><b>Grown:</b> ${yrs.map(y => `${y} — ${v.grown.filter(g => g.y === y).map(g => esc(g.f.name) + (g.f.grower ? ' (' + esc(g.f.grower) + ')' : '')).join(', ')}`).join('<br>')}</p>` : ''}
         <div class="list">${v.notes.map(n => noteCard(n, false)).join('') || '<p class="small muted" style="margin:0">No notes on this variety yet.</p>'}</div></div>`; }).join('')
       || '<div class="empty"><h2>No varieties yet</h2><p class="muted">Varieties show up here from your fields\' crop records and from variety notes.</p></div>';
@@ -860,13 +880,13 @@ function journalView() {
     const l = noteList(n => (jtab === 'all' || (jtab === 'watch' ? n.watch : n.kind === jtab)) && match(n));
     body = `<div class="list">${l.map(n => noteCard(n)).join('') || '<div class="empty"><h2>Nothing here yet</h2><p class="muted">Add a note with the buttons above, or from a field or grower page.</p></div>'}</div>`;
   }
-  return `<div class="title"><h2>Journal</h2><div class="row"><button class="btn sm go" data-act="newNote" data-id="field:">+ Field note</button><button class="btn sm go" data-act="newNote" data-id="farm:">+ Farm note</button><button class="btn sm go" data-act="newNote" data-id="variety::">+ Variety note</button><button class="btn sm go" data-act="newNote" data-id="general:">+ General note</button></div></div>
+  return `<div class="title"><h2>Journal</h2>${isBoss() ? `<div class="row"><button class="btn sm go" data-act="newNote" data-id="field:">+ Field note</button><button class="btn sm go" data-act="newNote" data-id="farm:">+ Farm note</button><button class="btn sm go" data-act="newNote" data-id="variety::">+ Variety note</button><button class="btn sm go" data-act="newNote" data-id="general:">+ General note</button></div>` : '<p class="muted" style="margin:0">Read only</p>'}</div>
   <div class="row" style="margin-bottom:12px">${tabs.map(([k, l]) => `<button class="btn sm ${jtab === k ? 'on' : ''}" data-act="jTab" data-id="${k}">${l}</button>`).join('')}<input id="jq" type="search" placeholder="Search notes" value="${esc(jq)}" style="flex:1 1 200px" aria-label="Search notes"></div>
   ${body}`;
 }
 function noteForm() {
   const n = view.id ? notes.get(view.id) : { season, ...(view.pre || {}), kind: view.kind };
-  if (!n) return journalView();
+  if (!n || !isBoss()) return journalView();
   const k = n.kind, fl = [...fields.values()].filter(f => isCurrent(f) || f.id === n.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
   const gl = growerList(), gsel = growerRecs.get(n.growerId) || gl[0];
   const allVars = [...new Set([...fields.values()].flatMap(f => Object.values(f.years || {}).map(v => v?.variety)).concat([...notes.values()].map(x => x.variety)).filter(Boolean))].sort();
@@ -984,7 +1004,7 @@ function migrate() {
     if (o.years && ('crop' in o || 'variety' in o || 'planted' in o)) { delete o.crop; delete o.variety; delete o.planted; ch = true; }
     if (ch) put('fields', o);
   });
-  visits.forEach(v => { const gid = fields.get(v.fieldId)?.growerId || ''; if ((v.growerId || '') !== gid) put('visits', { ...v, growerId: gid }); });
+  if (isBoss()) visits.forEach(v => { const gid = fields.get(v.fieldId)?.growerId || ''; if ((v.growerId || '') !== gid) put('visits', { ...v, growerId: gid }); });
 }
 
 /* ---------- events ---------- */
@@ -1046,10 +1066,13 @@ const acts = {
   rmBoundary: id => { if (armed !== 'b' + id) { armed = 'b' + id; render(); return; } const f = { ...fields.get(id) }; delete f.geom; put('fields', f); armed = null; render(); toast('Boundary removed'); },
   dlBoundary: id => { const f = fields.get(id); shareFile(`${safe(f.name)} boundary.geojson`, JSON.stringify(Geo.toGeoJSON(geomOf(f), { name: f.name, grower: f.grower || '', farm: f.farm || '', acres: f.acres || '' })), 'application/geo+json'); },
   delField: id => { if (armed !== 'f' + id) { armed = 'f' + id; render(); return; } fieldVisits(id).forEach(v => { (v.photos || []).forEach(p => store.delPhoto(p)); del('visits', v.id); }); del('fields', id); toast('Field deleted'); go({ name: 'home' }); },
-  delVisit: id => { if (armed !== 'v' + id) { armed = 'v' + id; render(); return; } const v = visits.get(id); (v?.photos || []).forEach(p => store.delPhoto(p)); del('visits', id); toast('Visit deleted'); go(fields.has(v?.fieldId) ? { name: 'field', id: v.fieldId } : { name: 'home' }); },
+  delVisit: id => { if (!isBoss() && visits.get(id)?.shared) { toast('Only the owner can delete a report that was sent to the grower'); return; } if (armed !== 'v' + id) { armed = 'v' + id; render(); return; } const v = visits.get(id); (v?.photos || []).forEach(p => store.delPhoto(p)); del('visits', id); toast('Visit deleted'); go(fields.has(v?.fieldId) ? { name: 'field', id: v.fieldId } : { name: 'home' }); },
   done: id => { put('visits', { ...visits.get(id), followDone: true }); toast('Follow-up cleared'); render(); },
   copy: async id => { try { await navigator.clipboard.writeText(reportText(visits.get(id))); toast('Report copied — paste into a text or email'); } catch { toast('Copy was blocked'); } },
   shareRep: id => shareReport(id),
+  sendRep: id => { const v = visits.get(id); if (!v || !isBoss()) return; const gid = v.growerId || fields.get(v.fieldId)?.growerId || ''; put('visits', { ...v, growerId: gid, shared: true, sharedAt: new Date().toISOString(), sharedBy: user?.email || '', review: v.review ? 'approved' : v.review, approvedAt: v.review ? new Date().toISOString() : v.approvedAt }); toast(`Sent to ${growerRecs.get(gid)?.name || 'the grower'}`); render(); },
+  approveOnly: id => { const v = visits.get(id); if (!v) return; put('visits', { ...v, review: 'approved', approvedAt: new Date().toISOString() }); toast('Approved — not sent to the grower'); render(); },
+  unshareRep: id => { if (armed !== 'u' + id) { armed = 'u' + id; render(); return; } armed = null; const v = visits.get(id); put('visits', { ...v, shared: false }); toast('The grower no longer sees this report'); render(); },
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
   printRep: async () => { await Promise.all([...document.querySelectorAll('.rep img[data-photo]')].map(async i => { if (!i.src) { const d = await photoData(i.dataset.photo); if (d) i.src = d; } })); window.print(); },
@@ -1057,10 +1080,11 @@ const acts = {
     const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
   declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
+  showPending: () => { rf.status = 'r:pending'; rf.year = 'all'; render(); },
   journal: () => go({ name: 'journal' }), reports: () => go({ name: 'reports' }),
   obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
     const el = document.getElementById('v_journal'); if (el) { el.value = (el.value ? el.value + '\n' : '') + t; el.focus(); } },
-  repToJournal: id => { const v = visits.get(id); if (!v) return;
+  repToJournal: id => { const v = visits.get(id); if (!v || !isBoss()) return;
     const text = [`${fmt(v.date)}${v.stage ? ' (' + v.stage + ')' : ''}:`, ...(v.obs || []).filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...(v.rec ? ['Recommended: ' + v.rec] : [])].join('\n');
     go({ name: 'noteForm', kind: 'field', pre: { fieldId: v.fieldId, text, date: v.date, season: yearOf(v.date), visitId: v.id }, from: { name: 'report', id: v.id } }); },
   jTab: k => { jtab = k; render(); },
@@ -1144,7 +1168,8 @@ function onData(col, map) {
 let subs = [];
 const memberFrom = (email, val, extra = {}) => { const gid = val.startsWith('g:') ? val.slice(2) : ''; return { ...extra, id: email, role: gid ? 'grower' : 'scout', ...(gid ? { growerId: gid, growerName: growerRecs.get(gid)?.name || '' } : { growerId: '', growerName: '' }) }; };
 // A dot on the Settings button while access requests are waiting.
-function badge() { const b = document.getElementById('n-settings'), n = [...requests.values()].filter(r => r.status === 'pending').length; if (b) { b.textContent = n ? `⚙ ${n}` : '⚙'; b.title = n ? `${n} access request${n === 1 ? '' : 's'} waiting` : 'Settings'; } }
+function badge() { const r = document.getElementById('n-reports'), w = isBoss() ? [...visits.values()].filter(v => v.review === 'pending').length : 0; if (r) { r.textContent = w ? `Reports · ${w}` : 'Reports'; r.title = w ? `${w} report${w === 1 ? '' : 's'} waiting for your approval` : ''; }
+  const b = document.getElementById('n-settings'), n = [...requests.values()].filter(r => r.status === 'pending').length; if (b) { b.textContent = n ? `⚙ ${n}` : '⚙'; b.title = n ? `${n} access request${n === 1 ? '' : 's'} waiting` : 'Settings'; } }
 // Owner has no team entry; scouts and growers do. Remembered on the device so it works offline.
 async function whoAmI() {
   if (store.mode !== 'cloud') { me = { role: 'owner' }; return; }
