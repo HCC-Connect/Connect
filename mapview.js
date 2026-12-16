@@ -14,9 +14,11 @@ const NaipLayer = L.TileLayer.extend({ getTileUrl(c) { return naipUrl(c.z, c.x, 
 // Roads and place names drawn on the fly by USGS, with a see-through background, laid over the imagery.
 // (USGS retired its combined "Imagery Topo" map in November 2026.)
 const CARTO = 'https://carto.nationalmap.gov/arcgis/rest/services/';
+const BLM = 'https://gis.blm.gov/arcgis/rest/services/Cadastral/BLM_Natl_PLSS_CadNSDI/MapServer';
+const svcBase = svc => svc.startsWith('https://') ? svc : `${CARTO}${svc}/MapServer`;
 const overlayUrl = (svc, layers, z, x, y, px) => {
   const s = 2 * E / 2 ** z, minx = -E + x * s, maxy = E - y * s;
-  return `${CARTO}${svc}/MapServer/export?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${px},${px}&dpi=96&format=png32&transparent=true${layers ? '&layers=' + layers : ''}&f=image`;
+  return `${svcBase(svc)}/export?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${px},${px}&dpi=96&format=png32&transparent=true${layers ? '&layers=' + layers : ''}&f=image`;
 };
 // These squares are 512 px, so Leaflet counts them one zoom level coarser (zoomOffset -1): the grid zoom is c.z + zoomOffset.
 const Overlay = L.TileLayer.extend({ getTileUrl(c) { return overlayUrl(this.options.svc, this.options.layers, c.z + (this.options.zoomOffset || 0), c.x, c.y, 512); } });
@@ -26,6 +28,8 @@ const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
 export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names' };
 const pref = (k, d) => { try { return localStorage.getItem('fs:' + k) ?? d; } catch { return d; } };
 export const setPref = (k, v) => { try { localStorage.setItem('fs:' + k, v); } catch {} };
+export const plssOn = () => pref('plss', '0') === '1';
+export const setPlss = on => setPref('plss', on ? '1' : '0');
 
 // Keep maps over the US and Canada border region: USGS has no imagery elsewhere, so wandering off shows a dark map.
 const BOUNDS = [[18, -135], [56, -60]];
@@ -41,8 +45,10 @@ export function setLayer(map, kind) {
   const base = L.tileLayer(BASE + '{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 21, attribution: ATTR });
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
-  // Past the roads layer's last zoom, sharp NAIP takes over so close-up imagery stays clear.
   if (kind === 'topo') map._fsLayers.push(overlay('transportation', '', 6).addTo(map), overlay('geonames', 'show:1,2,3', 6).addTo(map));
+  // Townships and sections (any imagery): BLM survey grid with section numbers and T-R labels,
+  // plus civil township (minor civil division) and county lines and names from USGS.
+  if (plssOn()) map._fsLayers.push(overlay('govunits', 'show:3,6,23,26', 8).addTo(map), overlay(BLM, 'show:1,2', 9).addTo(map));
   map._fsKind = kind;
 }
 
@@ -187,3 +193,29 @@ export async function cacheInfo() {
   return { tiles, used, quota };
 }
 export const clearTiles = () => caches.delete(TILE_CACHE);
+
+/* ---------- legal description of a point (section, township-range, civil township, county) ---------- */
+// Field names come back in capitals from some services and lowercase from others, so keys are made uppercase.
+async function q(url) {
+  const r = await fetch(url, { mode: 'cors' }); if (!r.ok) throw new Error('lookup failed');
+  const j = await r.json(); if (j.error) throw new Error(j.error.message || 'lookup failed');
+  const a = j.features?.[0]?.attributes; if (!a) return null;
+  return Object.fromEntries(Object.entries(a).map(([k, v]) => [k.toUpperCase(), v]));
+}
+const pt = (lat, lng) => `geometry=${lng},${lat}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&returnGeometry=false&f=json`;
+export async function legalAt(lat, lng) {
+  const [twp, sec, mcd, cty] = await Promise.all([
+    q(`${BLM}/1/query?${pt(lat, lng)}&outFields=TWNSHPNO,TWNSHPDIR,RANGENO,RANGEDIR,PRINMER,STATEABBR,TWNSHPLAB`).catch(() => null),
+    q(`${BLM}/2/query?${pt(lat, lng)}&outFields=FRSTDIVNO,FRSTDIVLAB`).catch(() => null),
+    q(`${CARTO}govunits/MapServer/26/query?${pt(lat, lng)}&outFields=MINORCIVILDIVISION_NAME,GNIS_NAME`).catch(() => null),
+    q(`${CARTO}govunits/MapServer/23/query?${pt(lat, lng)}&outFields=COUNTY_NAME,GNIS_NAME`).catch(() => null)
+  ]);
+  if (!twp && !sec && !mcd) return null;
+  const n = v => { const x = parseInt(v, 10); return isNaN(x) ? '' : String(x); };
+  const t = twp ? n(twp.TWNSHPNO) : '', r = twp ? n(twp.RANGENO) : '', s = sec ? (n(sec.FRSTDIVNO) || String(sec.FRSTDIVLAB || '').trim()) : '';
+  return {
+    sec: s, twp: t && `${t}${twp.TWNSHPDIR || ''}`, rng: r && `${r}${twp.RANGEDIR || ''}`, pm: twp?.PRINMER || '', state: twp?.STATEABBR || '',
+    township: (mcd?.MINORCIVILDIVISION_NAME || mcd?.GNIS_NAME || '').trim(), county: String(cty?.COUNTY_NAME || cty?.GNIS_NAME || '').trim(),
+    at: new Date().toISOString().slice(0, 10)
+  };
+}

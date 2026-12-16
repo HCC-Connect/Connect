@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16d'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16e'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,6 +86,32 @@ function growerByName(name, create = true) {
 }
 // Past growers and fields stay in the database but drop off the map and lists. Growers always see their own.
 const isCurrent = f => !staff() || (!f.inactive && !growerRecs.get(f.growerId)?.inactive);
+/* ---------- legal descriptions ---------- */
+// Looked up once from the field's center (BLM survey + USGS boundaries) and kept with the field, so it works offline.
+const strip = (v, w) => String(v || '').replace(new RegExp('\\s+' + w + '$', 'i'), '').trim();
+const legalLines = f => {
+  const l = f?.legal || {};
+  const trs = [l.sec && `Sec ${l.sec}`, l.twp && l.rng && `T${l.twp} R${l.rng}`].filter(Boolean).join(', ');
+  const dash = l.sec && l.twp && l.rng ? `${l.sec}-${parseInt(l.twp, 10)}-${parseInt(l.rng, 10)}` : '';
+  const civil = [l.township && strip(l.township, 'township') + ' Township', l.county && strip(l.county, 'county') + ' County'].filter(Boolean).join(', ');
+  return { trs, dash, civil, custom: (f?.legalText || '').trim() };
+};
+const legalShort = f => { const x = legalLines(f); return x.custom || x.trs; };
+const legalFull = f => { const x = legalLines(f); return x.custom || [x.trs, x.dash, x.civil].filter(Boolean).join(' · '); };
+const legalBusy = new Set();
+async function ensureLegal(f) {
+  if (!f || !staff() || !navigator.onLine || legalBusy.has(f.id)) return;
+  const c = locOf(f); if (!c) return;
+  const ll = `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`;
+  if (f.legal && f.legal.ll === ll) return;
+  legalBusy.add(f.id);
+  try { const l = await M.legalAt(c.lat, c.lng); if (l) { const cur = fields.get(f.id); if (cur) put('fields', { ...cur, legal: { ...l, ll } }); } }
+  catch {} finally { legalBusy.delete(f.id); }
+}
+// Fill in legal descriptions for fields that don't have one yet, a few at a time in the background.
+async function fillLegal() {
+  for (const f of [...fields.values()].filter(f => !f.legal).slice(0, 25)) { await ensureLegal(f); await new Promise(r => setTimeout(r, 400)); }
+}
 const growerFields = gid => [...fields.values()].filter(f => f.growerId === gid).sort((a, b) => a.name.localeCompare(b.name));
 const fname = id => fields.get(id)?.name || '(deleted field)';
 const locOf = f => { const p = geomOf(f); const c = p.length ? Geo.centroid(p) : null; return c ? { lat: c[1], lng: c[0] } : f.lat && f.lng ? { lat: +f.lat, lng: +f.lng } : null; };
@@ -163,7 +189,7 @@ function mapView() {
     ${d || !staff() ? '' : `<select id="m_grower" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`}
     ${d ? '' : seasonSel('m_season')}
     <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
+    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
   <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
   <div id="mpanel"></div></div>`;
@@ -242,6 +268,7 @@ function drawPanel() {
   if (P?.field && fields.get(P.field)) {
     const f = fields.get(P.field), l = lastVisit(f.id), c = locOf(f);
     el.innerHTML = `<div class="panel"><div class="row" style="justify-content:space-between"><div><h3>${esc(f.name)}</h3><div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${esc(cropLabel(cropOf(f)) || 'No crop set for ' + season)}${f.acres ? ` · ${esc(f.acres)} ac` : ''}</div></div>${staff() ? pill(statusOf(f.id)) : ''}</div>
+      ${legalShort(f) ? `<p class="small muted" style="margin:4px 0 0">${esc(legalShort(f))}</p>` : ''}
       <p class="small" style="margin:6px 0 10px">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ' at ' + esc(l.stage) : ''}${(l.obs || []).filter(o => o.issue && o.sev !== 'None').length ? ' — ' + esc(l.obs.filter(o => o.issue && o.sev !== 'None').map(o => o.issue).slice(0, 3).join(', ')) : ''}` : 'Not scouted yet'}</p>
       <div class="row">${staff() ? `<button class="btn sm go" data-act="newVisit" data-id="${esc(f.id)}">+ Visit</button>` : ''}<button class="btn sm" data-act="field" data-id="${esc(f.id)}">Open field</button>${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}</div></div>`;
     return;
@@ -334,7 +361,8 @@ function field() {
   const f = fields.get(view.id); if (!f) return home();
   const vs = fieldVisits(f.id, season), polys = geomOf(f), c = locOf(f), k = cy(f), S = staff();
   const hist = f.years ? Object.entries(f.years).filter(([, v]) => v && v.crop).sort((a, b) => b[0].localeCompare(a[0])) : (f.crop ? [[legacyYear(f), { crop: f.crop, variety: f.variety, planted: f.planted }]] : []);
-  after = () => fieldMap(f, vs);
+  after = () => { fieldMap(f, vs); ensureLegal(f); };
+  const lg = legalLines(f);
   return `<div class="title"><div><p class="muted small" style="margin:0 0 4px">${S && f.growerId && growerRecs.has(f.growerId) ? `<a href="#" data-act="grower" data-id="${esc(f.growerId)}">${esc(f.grower || growerRecs.get(f.growerId).name)}</a>${f.farm ? ' · ' + esc(f.farm) : ''}` : esc([f.grower, f.farm].filter(Boolean).join(' · '))}</p><h2>${esc(f.name)}</h2>${S && !isCurrent(f) ? `<p class="small" style="margin:6px 0 0"><span class="pill p-new">Past field</span> Kept on file; not shown on the map. ${f.inactive ? 'Edit the field to bring it back.' : 'Its grower is marked as a past client.'}</p>` : ''}</div>
     <div class="row">${seasonSel('fy')}${S ? `<button class="btn go" data-act="newVisit" data-id="${esc(f.id)}">+ Scouting visit</button><button class="btn" data-act="editField" data-id="${esc(f.id)}">Edit field</button>` : ''}</div></div>
   <div class="sec"><dl class="facts">
@@ -342,6 +370,7 @@ function field() {
     <div><dt>Acres</dt><dd>${esc(f.acres || '—')}${polys.length ? ` <span class="small muted">(boundary ${Geo.acres(polys).toFixed(1)})</span>` : ''}</dd></div>
     <div><dt>Planted</dt><dd>${k.planted ? fmt(k.planted) : '—'}</dd></div>
     ${S ? `<div><dt>Status</dt><dd>${pill(statusOf(f.id))}</dd></div>` : ''}
+    <div style="grid-column:1/-1"><dt>Legal description</dt><dd>${lg.custom ? esc(lg.custom) : lg.trs ? `${esc(lg.trs)}${lg.dash ? ` <span class="muted">· ${esc(lg.dash)}</span>` : ''}${lg.civil ? `<div class="small" style="font-weight:500">${esc(lg.civil)}</div>` : ''}<div class="small muted" style="font-weight:400">From the field's center${S ? ' · change it under Edit field if the field spans sections' : ''}</div>` : `<span class="muted" style="font-weight:400">${locOf(f) ? (navigator.onLine ? 'Looking it up…' : 'Looked up next time you have signal') : 'Add a boundary or location to look it up'}</span>`}</dd></div>
   </dl>${f.notes && S ? `<p style="margin:12px 0 0">${esc(f.notes)}</p>` : ''}
   ${hist.length ? `<p class="small" style="margin:12px 0 0"><b>Crop history:</b> ${hist.map(([y, v]) => `${esc(y)} ${esc(cropLabel(v.crop))}${v.variety ? ' (' + esc(v.variety) + ')' : ''}`).join(' · ')}</p>` : ''}</div>
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Field map</h2>
@@ -394,6 +423,7 @@ function fieldForm() {
     ${inp('planted', season + ' planting date', 'date')}
     ${view.geom ? '' : inp('lat', 'Latitude', 'text', 'inputmode="decimal" placeholder="e.g. 46.2652"') + inp('lng', 'Longitude', 'text', 'inputmode="decimal" placeholder="e.g. -96.6059"')}
   </div>
+  <div style="margin-top:12px"><label for="f_legalText">Legal description (optional, replaces the automatic one: ${esc(legalLines(f0).trs || 'none yet')})</label><input id="f_legalText" value="${esc(f0.legalText || '')}" placeholder="e.g. E½ Sec 12 & W½ Sec 13, T139N R49W"></div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="f_current" ${f0.inactive ? '' : 'checked'}> Currently scouting this field (untick to keep it on file but off the map and lists)</label>
   <div style="margin-top:12px"><label for="f_notes">Notes (rotation, tillage, drainage tile, history)</label><textarea id="f_notes">${esc(f.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save field</button><button class="btn" type="button" data-act="${view.id ? 'field' : 'map'}" data-id="${esc(view.id || '')}">Cancel</button>
@@ -409,6 +439,7 @@ function saveField() {
   const o = { ...base, name: g('name'), grower: gr?.name || '', growerId: gr?.id || '', farm, years, acres: g('acres'), notes: g('notes') };
   delete o.crop; delete o.variety; delete o.planted;
   if (document.getElementById('f_current')?.checked === false) o.inactive = true; else delete o.inactive;
+  o.legalText = g('legalText'); if (!o.legalText) delete o.legalText;
   if (base.growerId !== o.growerId) fieldVisits(o.id).forEach(v => put('visits', { ...v, growerId: o.growerId }));
   if (!view.geom) { o.lat = g('lat'); o.lng = g('lng'); }
   if (view.geom) { const c = Geo.centroid(view.geom); o.geom = JSON.stringify(view.geom); o.lat = c[1].toFixed(6); o.lng = c[0].toFixed(6); }
@@ -548,7 +579,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   const svg = pins.length && !liveMap ? Geo.svg(geomOf(f), pins) : null;
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
-  <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>
+  <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
     ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Conditions</dt><dd>${esc(v.cond || '—')}</dd></div>
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
@@ -576,7 +607,7 @@ function report() {
   <div class="row" style="margin-top:14px">${v.followUp && !v.followDone ? `<button class="btn" data-act="done" data-id="${esc(v.id)}">Mark follow-up done</button>` : ''}<button class="btn warn" data-act="delVisit" data-id="${esc(v.id)}">${armed === 'v' + v.id ? 'Tap again to delete' : 'Delete visit'}</button></div>`;
 }
 function reportText(v) {
-  const f = fields.get(v.fieldId) || {}, L2 = [`Scouting report — ${f.name || ''}${f.grower ? ' (' + f.grower + ')' : ''}`, `${fmt(v.date)} · ${cropLabel(cropOf(f, yearOf(v.date)))}${v.stage ? ' at ' + v.stage : ''}`, `Status: ${ACT[v.action || 'none']}`, ''];
+  const f = fields.get(v.fieldId) || {}, L2 = [`Scouting report — ${f.name || ''}${f.grower ? ' (' + f.grower + ')' : ''}`, `${fmt(v.date)} · ${cropLabel(cropOf(f, yearOf(v.date)))}${v.stage ? ' at ' + v.stage : ''}${legalShort(f) ? ' · ' + legalShort(f) : ''}`, `Status: ${ACT[v.action || 'none']}`, ''];
   const obs = (v.obs || []).filter(o => o.issue || o.meas);
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
@@ -653,9 +684,9 @@ async function importBackup(file) {
 }
 async function csv() {
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Date', 'Grower', 'Farm', 'Field', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Recommendation']];
+  const rows = [['Date', 'Grower', 'Farm', 'Field', 'Legal', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Recommendation']];
   [...visits.values()].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(v => {
-    const f = fields.get(v.fieldId) || {}, base = [v.date, f.grower, f.farm, f.name, cropLabel(cropOf(f, yearOf(v.date))), f.acres, v.stage, v.scout, v.stand];
+    const f = fields.get(v.fieldId) || {}, base = [v.date, f.grower, f.farm, f.name, legalFull(f), cropLabel(cropOf(f, yearOf(v.date))), f.acres, v.stage, v.scout, v.stand];
     const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), v.rec];
     ((v.obs || []).length ? v.obs : [{}]).forEach(o => rows.push([...base, o.cat, o.issue, o.sev, o.meas, o.thr ? 'Yes' : '', o.note, ...tail]));
   });
@@ -754,6 +785,7 @@ let migrated = false;
 function migrate() {
   if (migrated || !staff() || !['fields', 'visits', 'growers'].every(c => loaded[c] && fromServer[c])) return;
   migrated = true;
+  setTimeout(fillLegal, 3000);
   fields.forEach(f => {
     const o = { ...f }; let ch = false;
     if (!o.growerId && o.grower) { const g = growerByName(o.grower); o.growerId = g.id; o.grower = g.name; ch = true; }
@@ -779,6 +811,7 @@ const acts = {
   syncNow: async (_, b) => { b.textContent = 'Checking…'; const t = new Promise(r => setTimeout(() => r('timeout'), 8000)); const r = await Promise.race([store.pending().then(() => 'ok'), t]); b.textContent = 'Check sync'; toast(r === 'ok' ? 'Everything is synced' : 'Still waiting for signal — your changes are safe on this device'); },
   /* map */
   mSpots: () => { mapState.spots = !mapState.spots; document.querySelector('[data-act=mSpots]')?.classList.toggle('on', mapState.spots); drawFieldLayer(); },
+  mPlss: () => { M.setPlss(!M.plssOn()); maps.forEach(m => M.setLayer(m, m._fsKind)); document.querySelector('[data-act=mPlss]')?.classList.toggle('on', M.plssOn()); if (M.plssOn() && big && big.getZoom() < 9) toast('Zoom in to see townships; section numbers show up close'); },
   mFit: () => { const b = fitBounds(); if (b && big) big.fitBounds(b, { padding: [30, 30] }); },
   mLocate: async () => {
     if (M.gps.id != null) { M.gps.stop(); mapState.locate = false; document.getElementById('m_loc')?.classList.remove('on'); return; }
