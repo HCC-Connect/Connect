@@ -1,0 +1,737 @@
+import CFG from './config.js';
+import { createStore } from './store.js';
+import * as M from './mapview.js';
+
+const L = window.L, Geo = window.Geo;
+const app = document.getElementById('app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+const fmt = s => s ? new Date(s + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const range = (p, a, b, st = 1) => Array.from({ length: Math.floor((b - a) / st) + 1 }, (_, i) => p + (a + i * st));
+const gmap = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((+lat).toFixed(6) + ',' + (+lng).toFixed(6))}`;
+const gdir = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent((+lat).toFixed(6) + ',' + (+lng).toFixed(6))}`;
+
+/* ---------- crop data (SE ND, WC MN, NE SD) ---------- */
+const WEEDS = ['Waterhemp', 'Kochia', 'Common ragweed', 'Giant ragweed', 'Wild oat', 'Wild buckwheat', 'Green foxtail', 'Yellow foxtail', 'Common lambsquarters', 'Redroot pigweed', 'Canada thistle', 'Biennial wormwood', 'Marestail (horseweed)', 'Common cocklebur', 'Volunteer corn', 'Volunteer canola', 'Velvetleaf', 'Palmer amaranth'];
+const NUTR = ['Iron deficiency chlorosis', 'Nitrogen deficiency', 'Phosphorus deficiency', 'Potassium deficiency', 'Sulfur deficiency', 'Zinc deficiency', 'Manganese deficiency', 'Salinity'];
+const OTHER = ['Stand count', 'Hail damage', 'Wind / lodging', 'Frost damage', 'Drought stress', 'Ponding / flooding', 'Herbicide injury', 'Herbicide drift', 'Compaction', 'Emergence issues', 'Bird damage', 'Deer damage'];
+const CROPS = {
+  corn: { label: 'Corn', stages: ['VE', ...range('V', 1, 18), 'VT', ...range('R', 1, 6)], Insect: ['Corn rootworm', 'European corn borer', 'Western bean cutworm', 'Black cutworm', 'True armyworm', 'Corn leaf aphid', 'Grasshoppers', 'Spider mites', 'Japanese beetle'], Disease: ['Tar spot', 'Northern corn leaf blight', 'Gray leaf spot', 'Common rust', "Goss's wilt", 'Eyespot', 'Anthracnose', 'Stalk rot', 'Ear rot'] },
+  soybean: { label: 'Soybean', stages: ['VE', 'VC', ...range('V', 1, 8), ...range('R', 1, 8)], Insect: ['Soybean aphid', 'Spider mites', 'Bean leaf beetle', 'Soybean gall midge', 'Grasshoppers', 'Green cloverworm', 'Painted lady (thistle caterpillar)', 'Seedcorn maggot', 'Japanese beetle'], Disease: ['White mold', 'Soybean cyst nematode', 'Phytophthora root rot', 'Sudden death syndrome', 'Brown stem rot', 'Septoria brown spot', 'Frogeye leaf spot', 'Bacterial blight', 'Rhizoctonia root rot'] },
+  wheat: { label: 'Wheat', stages: [...range('Feekes ', 1, 10), 'Feekes 10.1', 'Feekes 10.5', 'Feekes 10.5.1', 'Feekes 10.5.4', 'Feekes 11.1', 'Feekes 11.2', 'Feekes 11.3', 'Feekes 11.4'], Insect: ['Wheat midge', 'Grasshoppers', 'Aphids', 'Armyworm', 'Cereal leaf beetle', 'Wheat stem sawfly', 'Wheat curl mite', 'Thrips'], Disease: ['Fusarium head blight (scab)', 'Bacterial leaf streak', 'Tan spot', 'Septoria leaf blotch', 'Leaf rust', 'Stripe rust', 'Stem rust', 'Powdery mildew', 'Barley yellow dwarf', 'Wheat streak mosaic'] },
+  sugarbeet: { label: 'Sugar beet', stages: ['Cotyledon', '2-leaf', '4-leaf', '6-leaf', '8-leaf', '10-leaf', '12-leaf', '14+ leaf', 'Row closure', 'Full canopy', 'Pre-harvest'], Insect: ['Sugarbeet root maggot', 'Springtails', 'Cutworms', 'Flea beetles', 'Beet webworm', 'Lygus bugs', 'Grasshoppers', 'Sugarbeet root aphid', 'Wireworms'], Disease: ['Cercospora leaf spot', 'Rhizoctonia root and crown rot', 'Aphanomyces root rot', 'Fusarium yellows', 'Powdery mildew', 'Rhizomania', 'Bacterial leaf spot', 'Alternaria leaf spot', 'Damping-off'] },
+  sunflower: { label: 'Sunflower', stages: ['VE', ...range('V', 2, 24, 2), 'R1', 'R2', 'R3', 'R4', 'R5.1', 'R5.5', 'R5.9', 'R6', 'R7', 'R8', 'R9'], Insect: ['Banded sunflower moth', 'Red sunflower seed weevil', 'Sunflower midge', 'Sunflower stem weevil', 'Sunflower beetle', 'Sunflower head moth', 'Lygus bugs', 'Cutworms', 'Grasshoppers', 'Painted lady (thistle caterpillar)'], Disease: ['Sclerotinia head rot', 'Sclerotinia wilt (basal stalk rot)', 'Rust', 'Phomopsis stem canker', 'Downy mildew', 'Verticillium wilt', 'Alternaria leaf spot', 'Rhizopus head rot', 'Charcoal rot'] },
+  other: { label: 'Other', stages: [], Insect: [], Disease: [] }
+};
+const CATS = ['Insect', 'Disease', 'Weed', 'Nutrient', 'Other'];
+const SEV = ['None', 'Low', 'Moderate', 'High'];
+const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
+const ACOL = { none: '#2d6a3a', monitor: '#c98a00', treat: '#b3261e', new: '#d9d4c3' };
+const cropLabel = c => CROPS[c]?.label || (c ? c[0].toUpperCase() + c.slice(1) : '');
+const sugg = (crop, cat) => cat === 'Weed' ? WEEDS : cat === 'Nutrient' ? NUTR : cat === 'Other' ? OTHER : (CROPS[crop] || CROPS.other)[cat] || [];
+const geomOf = f => { try { return f?.geom ? JSON.parse(f.geom) : []; } catch { return []; } };
+
+/* ---------- logo (kept as data so shared reports carry it) ---------- */
+let LOGO = 'icons/logo.png';
+fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); })).then(u => { if (u) LOGO = u; }).catch(() => {});
+
+/* ---------- state ---------- */
+let store = null, user = null, denied = false;
+const fields = new Map(), visits = new Map(), members = new Map(), photoCache = new Map();
+const loaded = { fields: false, visits: false }, pendingCols = new Set();
+let view = { name: 'map' }, filter = { q: '', grower: '', status: '' };
+let draft = null, armed = null, pending = null, busy = '';
+let maps = [], cleanups = [], tool = null;
+const mapState = { draw: null, spots: true, panel: null, saving: null, locate: false };
+
+const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
+const put = (c, o) => { (c === 'fields' ? fields : c === 'visits' ? visits : members).set(o.id, o); return store.put(c, o); };
+const del = (c, id) => { (c === 'fields' ? fields : c === 'visits' ? visits : members).delete(id); return store.del(c, id); };
+
+const fieldVisits = id => [...visits.values()].filter(v => v.fieldId === id).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+const lastVisit = id => fieldVisits(id)[0];
+const statusOf = id => { const v = lastVisit(id); return v ? (v.action || 'none') : 'new'; };
+const pill = s => `<span class="pill p-${s}">${s === 'new' ? 'Not scouted' : esc(ACT[s])}</span>`;
+const growers = () => [...new Set([...fields.values()].map(f => f.grower).filter(Boolean))].sort();
+const fname = id => fields.get(id)?.name || '(deleted field)';
+const locOf = f => { const p = geomOf(f); const c = p.length ? Geo.centroid(p) : null; return c ? { lat: c[1], lng: c[0] } : f.lat && f.lng ? { lat: +f.lat, lng: +f.lng } : null; };
+
+function teardown() { cleanups.forEach(f => { try { f(); } catch {} }); cleanups = []; tool?.destroy(); tool = null; maps.forEach(m => m.remove()); maps = []; }
+function go(v) { if (v.name !== 'map') { mapState.draw = null; mapState.panel = null; } view = v; draft = null; armed = null; pending = null; busy = ''; render(); scrollTo(0, 0); }
+let after = () => {};
+function render() {
+  teardown();
+  ['map', 'home', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n));
+  after = () => {};
+  const gate = gateView();
+  const V = gate ? () => gate : ({ map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings }[view.name] || home);
+  app.className = !gate && view.name === 'map' ? 'full' : '';
+  app.innerHTML = V();
+  after();
+  hydratePhotos();
+}
+const fileBtn = (id, label, cls = 'btn') => `<label class="${cls}" for="${id}" style="margin:0" role="button" tabindex="0">${label}</label><input id="${id}" type="file" multiple hidden>`;
+const FORMATS = 'Shapefile (.zip, or .shp + .dbf + .prj together), KML/KMZ, GPX track or GeoJSON';
+
+/* ---------- sign-in gates ---------- */
+function gateView() {
+  if (!store) return '<p class="muted">Loading HoverView…</p>';
+  if (store.mode === 'local') return '';
+  if (user === undefined) return '<p class="muted">Signing in…</p>';
+  if (!user) return authView();
+  if (!user.verified) return `<div class="auth sec"><h2>Check your email</h2><p>We sent a verification link to <b>${esc(user.email)}</b>. Open it, then come back here.</p>
+    <div class="row"><button class="btn go" data-act="verified">I've verified my email</button><button class="btn" data-act="resend">Send it again</button><button class="btn" data-act="signOut">Sign out</button></div></div>`;
+  if (denied) return `<div class="auth sec"><h2>Almost there</h2><p>You're signed in as <b>${esc(user.email)}</b>, but this account isn't on the team yet. Ask the account owner to add this email under Settings → Team, then tap Try again.</p>
+    <div class="row"><button class="btn go" data-act="retry">Try again</button><button class="btn" data-act="signOut">Sign out</button></div></div>`;
+  return '';
+}
+function authView() {
+  const mode = view.auth || 'in';
+  return `<form id="authform" class="auth sec"><h2>${mode === 'up' ? 'Create your account' : mode === 'reset' ? 'Reset password' : 'Sign in to HoverView'}</h2>
+    <p class="small muted">Your fields and visits sync to every device you sign in on.</p>
+    <label for="a_email">Email</label><input id="a_email" type="email" autocomplete="email" required>
+    ${mode !== 'reset' ? `<label for="a_pass" style="margin-top:10px">Password${mode === 'up' ? ' (8+ characters)' : ''}</label><input id="a_pass" type="password" autocomplete="${mode === 'up' ? 'new-password' : 'current-password'}" required minlength="${mode === 'up' ? 8 : 1}">` : ''}
+    <div class="row" style="margin-top:14px"><button class="btn go" type="submit">${mode === 'up' ? 'Create account' : mode === 'reset' ? 'Send reset email' : 'Sign in'}</button></div>
+    <p class="small" style="margin-bottom:0">${mode === 'in' ? `<a href="#" data-act="authMode" data-id="up">Create an account</a> · <a href="#" data-act="authMode" data-id="reset">Forgot password</a>` : `<a href="#" data-act="authMode" data-id="in">Back to sign in</a>`}</p></form>`;
+}
+async function submitAuth() {
+  const e = document.getElementById('a_email').value, p = document.getElementById('a_pass')?.value, mode = view.auth || 'in';
+  const msg = { 'auth/invalid-credential': 'Email or password is wrong.', 'auth/email-already-in-use': 'That email already has an account — sign in instead.', 'auth/weak-password': 'Use a longer password (8+ characters).', 'auth/too-many-requests': 'Too many tries — wait a few minutes.', 'auth/network-request-failed': 'No connection — signing in needs signal the first time.' };
+  try {
+    if (mode === 'up') await store.signUp(e, p);
+    else if (mode === 'reset') { await store.reset(e); toast('Reset email sent'); view.auth = 'in'; render(); }
+    else await store.signIn(e, p);
+  } catch (err) { toast(msg[err.code] || err.message || 'Could not sign in'); }
+}
+
+/* ---------- Map tab ---------- */
+function mapView() {
+  const d = mapState.draw, gs = growers();
+  after = mapAfter;
+  return `<div class="mapwrap"><div id="bigmap"></div>
+  <div class="mtools">
+    ${d ? '' : `<select id="m_grower" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`}
+    <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'naip') ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm gold" data-act="mNewField">+ New field</button><button class="btn sm" data-act="mOffline">Save offline</button>`}
+  </div>
+  <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
+  <div id="mpanel"></div></div>`;
+}
+let big = null, fieldLayer = null, spotLayer = null;
+function mapAfter() {
+  const el = document.getElementById('bigmap');
+  big = M.makeMap(el); maps.push(big);
+  cleanups.push(M.gpsLayer(big), () => { big = null; });
+  let sv = null; try { sv = JSON.parse(localStorage.getItem('fs:view')); } catch {}
+  const fb = fitBounds();
+  if (mapState.draw && mapState.draw !== 'new' && fields.get(mapState.draw)) {
+    const f = fields.get(mapState.draw), p = geomOf(f), c = locOf(f);
+    if (p.length) big.fitBounds(L.latLngBounds(M.toLL(p).flat(2)), { padding: [40, 40] }); else if (c) big.setView([c.lat, c.lng], 16); else big.setView([CFG.startView.lat, CFG.startView.lng], 15);
+  } else if (sv) big.setView([sv.lat, sv.lng], sv.z);
+  else if (fb) big.fitBounds(fb, { padding: [30, 30] });
+  else big.setView([CFG.startView.lat, CFG.startView.lng], CFG.startView.zoom);
+  const lbl = () => el.classList.toggle('hide-labels', big.getZoom() < 14);
+  big.on('zoomend', lbl); lbl();
+  big.on('moveend', () => { const c = big.getCenter(); M.setPref('view', JSON.stringify({ lat: c.lat, lng: c.lng, z: big.getZoom() })); });
+  big.on('click', () => { if (!mapState.draw && mapState.panel) { mapState.panel = null; drawPanel(); } });
+  drawFieldLayer();
+  if (mapState.draw) startDraw(); else drawPanel();
+}
+function fitBounds() {
+  const pts = [...fields.values()].filter(f => !filter.grower || f.grower === filter.grower).flatMap(f => { const p = geomOf(f); if (p.length) return M.toLL(p).flat(2); const c = locOf(f); return c ? [[c.lat, c.lng]] : []; });
+  return pts.length ? L.latLngBounds(pts) : null;
+}
+function drawFieldLayer() {
+  if (!big) return;
+  fieldLayer?.remove(); spotLayer?.remove();
+  fieldLayer = L.layerGroup().addTo(big); spotLayer = L.layerGroup().addTo(big);
+  const drawing = !!mapState.draw;
+  for (const f of fields.values()) {
+    if (filter.grower && f.grower !== filter.grower) continue;
+    if (drawing && f.id === mapState.draw) continue;
+    const s = statusOf(f.id), p = geomOf(f), col = ACOL[s];
+    let shape;
+    if (p.length) shape = L.polygon(M.toLL(p), { color: col === ACOL.new ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : .18, interactive: !drawing });
+    else { const c = locOf(f); if (!c) continue; shape = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: col, fillOpacity: 1, interactive: !drawing }); }
+    shape.bindTooltip(esc(f.name), { permanent: true, direction: 'center', className: 'flabel', interactive: false });
+    if (!drawing) shape.on('click', e => { L.DomEvent.stopPropagation(e); mapState.panel = { field: f.id }; drawPanel(); });
+    shape.addTo(fieldLayer);
+  }
+  if (mapState.spots && !drawing) {
+    const cut = addDays(today(), -45);
+    for (const v of visits.values()) {
+      if (!(v.pins || []).length || !fields.has(v.fieldId)) continue;
+      if (filter.grower && fields.get(v.fieldId).grower !== filter.grower) continue;
+      if (v.date < cut && !(v.followUp && !v.followDone)) continue;
+      const col = ACOL[v.action || 'none'];
+      v.pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n, col, '#fff') }).bindTooltip(esc(`${fname(v.fieldId)} · ${fmt(v.date)}${p.label ? ' · ' + p.label : ''}`)).on('click', () => go({ name: 'report', id: v.id })).addTo(spotLayer));
+    }
+  }
+}
+function drawPanel() {
+  const el = document.getElementById('mpanel'); if (!el) return;
+  const P = mapState.panel;
+  if (mapState.draw) {
+    const f = fields.get(mapState.draw), pts = tool?.pts || [], ac = pts.length >= 3 ? Geo.acres(Geo.clean([[[...pts, pts[0]]]])) : 0, rec = tool?.recording;
+    el.innerHTML = `<div class="panel"><h3>${mapState.draw === 'new' ? 'New field boundary' : 'Boundary — ' + esc(f?.name || '')}</h3>
+      <p class="small" style="margin:4px 0 8px" id="dstat">${rec ? `<b style="color:var(--red)">● Recording</b> — drive or walk the edge. ` : 'Tap the corners on the map; drag a corner to adjust. '}${pts.length} points${ac ? ` · <b>${ac.toFixed(1)} ac</b>` : ''}</p>
+      <div class="row">${rec ? '<button class="btn sm warn" data-act="dRecStop">■ Stop recording</button>' : `<button class="btn sm" data-act="dUndo" ${pts.length ? '' : 'disabled'}>Undo</button><button class="btn sm" data-act="dGps">+ My position</button><button class="btn sm" data-act="dRec">● Record drive</button>${pts.length ? '<button class="btn sm" data-act="dClear">Clear</button>' : ''}`}
+      <span style="flex:1"></span><button class="btn sm" data-act="dCancel">Cancel</button><button class="btn sm go" data-act="dSave" ${pts.length >= 3 && !rec ? '' : 'disabled'}>Save boundary</button></div></div>`;
+    return;
+  }
+  if (mapState.saving) {
+    const s = mapState.saving;
+    el.innerHTML = `<div class="panel"><h3>Save imagery for offline</h3>${s.running || s.done ? `<p class="small">${s.running ? 'Downloading' : 'Finished'} — ${s.n} of ${s.total} tiles${s.fail ? ` (${s.fail} unavailable)` : ''}</p><div class="bar"><i style="width:${(100 * s.n / s.total).toFixed(1)}%"></i></div><div class="row" style="margin-top:10px">${s.running ? '<button class="btn sm" data-act="offStop">Stop</button>' : '<button class="btn sm go" data-act="offClose">Done</button>'}</div>` :
+      `<p class="small" style="margin:4px 0 8px">Download the imagery now, while you have signal, so the map works in the field without it.</p>
+      <div class="list">${s.opts.map((o, i) => `<button class="item" data-act="offGo" data-id="${i}"><div><b>${esc(o.label)}</b><div class="small muted">about ${o.urls.length.toLocaleString()} tiles · ~${Math.max(1, Math.round(o.urls.length * 0.025))} MB</div></div><span>Save</span></button>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn sm" data-act="offClose">Cancel</button></div>`}</div>`;
+    return;
+  }
+  if (P?.field && fields.get(P.field)) {
+    const f = fields.get(P.field), l = lastVisit(f.id), c = locOf(f);
+    el.innerHTML = `<div class="panel"><div class="row" style="justify-content:space-between"><div><h3>${esc(f.name)}</h3><div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${esc(cropLabel(f.crop))}${f.acres ? ` · ${esc(f.acres)} ac` : ''}</div></div>${pill(statusOf(f.id))}</div>
+      <p class="small" style="margin:6px 0 10px">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ' at ' + esc(l.stage) : ''}${(l.obs || []).filter(o => o.issue && o.sev !== 'None').length ? ' — ' + esc(l.obs.filter(o => o.issue && o.sev !== 'None').map(o => o.issue).slice(0, 3).join(', ')) : ''}` : 'Not scouted yet'}</p>
+      <div class="row"><button class="btn sm go" data-act="newVisit" data-id="${esc(f.id)}">+ Visit</button><button class="btn sm" data-act="field" data-id="${esc(f.id)}">Open field</button>${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}</div></div>`;
+    return;
+  }
+  el.innerHTML = '';
+}
+function startDraw() {
+  const f = mapState.draw === 'new' ? null : fields.get(mapState.draw);
+  const p = f ? geomOf(f) : [];
+  if (p.length > 1 || p[0]?.length > 1) toast('This boundary has several parts or holes — drawing here replaces it with one outline.');
+  const ring = p[0]?.[0] ? p[0][0].slice(0, -1) : [];
+  tool = M.drawTool(big, { ring, onChange: () => { const s = document.getElementById('dstat'); if (s) { const pts = tool?.pts || []; const ac = pts.length >= 3 ? Geo.acres(Geo.clean([[[...pts, pts[0]]]])) : 0; s.innerHTML = `${tool?.recording ? '<b style="color:var(--red)">● Recording</b> — drive or walk the edge. ' : 'Tap the corners on the map; drag a corner to adjust. '}${pts.length} points${ac ? ` · <b>${ac.toFixed(1)} ac</b>` : ''}`; const sv = document.querySelector('[data-act=dSave]'); if (sv) sv.disabled = !(pts.length >= 3 && !tool.recording); const u = document.querySelector('[data-act=dUndo]'); if (u) u.disabled = !pts.length; } } });
+  drawPanel();
+}
+function offlineOptions() {
+  const opts = [], vis = big.getBounds(), b = [vis.getWest(), vis.getSouth(), vis.getEast(), vis.getNorth()];
+  const fs = [...fields.values()].filter(f => !filter.grower || f.grower === filter.grower);
+  const boxes = fs.map(f => { const p = geomOf(f); if (p.length) return M.bboxOf(p, 150); const c = locOf(f); return c ? M.bboxOf([[[[c.lng, c.lat]]]], 900) : null; }).filter(Boolean);
+  if (boxes.length) opts.push({ label: `${filter.grower ? filter.grower + "'s" : 'All'} fields (${boxes.length})`, urls: M.planTiles(boxes) });
+  if (big.getZoom() >= 12) opts.push({ label: 'The area on screen now', urls: M.planTiles([b]) });
+  else opts.push({ label: 'The area on screen now (zoom in closer first)', urls: [] });
+  return opts;
+}
+
+/* ---------- Fields list ---------- */
+function home() {
+  if (!loaded.fields) return '<p class="muted">Loading your fields…</p>';
+  const all = [...fields.values()];
+  if (!all.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="sample">Try sample data</button></div></div>`;
+  const t = today(), wk = addDays(t, -7), vs = [...visits.values()];
+  const need = all.filter(f => statusOf(f.id) === 'treat').length, due = vs.filter(v => v.followUp && !v.followDone && v.followUp <= t).length;
+  const stale = all.filter(f => { const l = lastVisit(f.id); return !l || l.date < addDays(t, -10); }).length;
+  const list = all.filter(f => (!filter.grower || f.grower === filter.grower) && (!filter.status || statusOf(f.id) === filter.status) && (!filter.q || [f.name, f.grower, f.farm, cropLabel(f.crop)].join(' ').toLowerCase().includes(filter.q.toLowerCase())));
+  const rank = { treat: 0, monitor: 1, new: 2, none: 3 };
+  list.sort((a, b) => rank[statusOf(a.id)] - rank[statusOf(b.id)] || a.name.localeCompare(b.name));
+  return `<div class="stats"><div><b>${all.length}</b>fields · ${Math.round(all.reduce((s, f) => s + (+f.acres || 0), 0)).toLocaleString()} ac</div><div class="${need ? 'hot' : ''}"><b>${need}</b>need action</div><div class="${due ? 'hot' : ''}"><b>${due}</b>follow-ups due</div><div><b>${vs.filter(v => v.date >= wk).length}</b>visits this week</div><div><b>${stale}</b>not scouted in 10+ days</div></div>
+  <div class="tools"><input id="q" type="search" placeholder="Search fields, growers, farms, crops" value="${esc(filter.q)}" aria-label="Search">
+    <select id="fg" aria-label="Grower"><option value="">All growers</option>${growers().map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
+    <select id="fs" aria-label="Status"><option value="">Any status</option>${['treat', 'monitor', 'none', 'new'].map(s => `<option value="${s}" ${s === filter.status ? 'selected' : ''}>${s === 'new' ? 'Not scouted' : ACT[s]}</option>`).join('')}</select></div>
+  <div class="list" id="flist">${list.map(fieldRow).join('') || '<p class="muted">No fields match.</p>'}</div>
+  <div class="row" style="margin-top:16px"><button class="btn go" data-act="mNewField">+ Draw a field</button><button class="btn" data-act="newField">+ Add without boundary</button><button class="btn" data-act="bulk">Import boundaries</button></div>`;
+}
+function fieldRow(f) {
+  const l = lastVisit(f.id), top = l ? (l.obs || []).filter(o => o.issue && o.sev !== 'None').slice(0, 3).map(o => o.issue).join(', ') : '';
+  return `<button class="item" data-act="field" data-id="${esc(f.id)}"><div><h3>${esc(f.name)}</h3><div class="muted small">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${f.grower || f.farm ? ' · ' : ''}${esc(cropLabel(f.crop))}${f.acres ? ` · ${esc(f.acres)} ac` : ''}${f.geom ? '' : ' · no boundary'}</div>
+    <div class="small">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ` at ${esc(l.stage)}` : ''}${top ? ` — ${esc(top)}` : ''}` : '<span class="muted">No visits yet</span>'}</div></div>${pill(statusOf(f.id))}</button>`;
+}
+
+/* ---------- Bulk boundary import ---------- */
+function bulk() {
+  if (!pending) return `<div class="title"><h2>Import boundaries</h2></div><div class="sec"><p style="margin-top:0">Bring in one field or a whole operation at once. Each boundary in the file becomes a field; names, growers and farms are read from the file when it has them.</p>
+    <div class="how"><div><b>Shapefile</b>Export from Operations Center, FieldView, SMS or county GIS. Pick the .zip, or the .shp, .dbf and .prj together.</div><div><b>KML / KMZ</b>From Google Earth or any mapping app.</div><div><b>GPX track</b>From a GPS tracking app — closed into a boundary. (Or use Record drive on the Map tab.)</div></div>
+    <div class="row ${busy ? 'busy' : ''}">${fileBtn('bulkfile', busy || 'Choose boundary file(s)', 'btn go')}<button class="btn" data-act="home">Cancel</button></div><p class="small muted">${FORMATS}.</p></div>`;
+  const areas = pending.filter(f => f.area), g0 = Geo.guess(areas[0]?.props);
+  return `<div class="title"><h2>Import ${areas.length} boundar${areas.length === 1 ? 'y' : 'ies'}</h2></div>
+  <form id="bform"><div class="sec"><h2>Apply to all</h2><div class="grid">
+    <div><label for="b_grower">Grower (if the file doesn't say)</label><input id="b_grower" list="glist" value="${esc(g0.grower)}"><datalist id="glist">${growers().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
+    <div><label for="b_farm">Farm (if the file doesn't say)</label><input id="b_farm" value="${esc(g0.farm)}"></div>
+    <div><label for="b_crop">Crop this season</label><select id="b_crop">${Object.entries(CROPS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('')}</select></div></div></div>
+  <div class="sec"><h2>Fields</h2><div class="list">${areas.map((f, i) => { const g = Geo.guess(f.props); return `<div class="item" style="grid-template-columns:auto minmax(0,1fr) auto"><input type="checkbox" class="b-on" data-i="${i}" checked aria-label="Import">
+    <div><input class="b-name" data-i="${i}" value="${esc(f.name)}" aria-label="Field name"><div class="small muted" style="margin-top:4px">${esc([g.grower, g.farm].filter(Boolean).join(' · '))} ${f.line ? '· from GPS track' : ''}</div></div><b>${Geo.acres(f.area).toFixed(1)} ac</b></div>`; }).join('')}</div>
+    ${pending.length > areas.length ? `<p class="small muted">${pending.length - areas.length} point(s) skipped — points become trouble spots on a visit.</p>` : ''}</div>
+  <div class="row"><button class="btn go" type="submit">Create fields</button><button class="btn" type="button" data-act="bulk">Choose a different file</button></div></form>`;
+}
+async function readFiles(files) {
+  busy = 'Reading file…'; render();
+  try { const feats = await Geo.read(files); feats.forEach(f => f.area = f.pt ? null : Geo.areaOf(f)); busy = ''; return feats; }
+  catch (e) { busy = ''; render(); toast(e.message || 'Could not read that file'); return null; }
+}
+function saveBulk() {
+  const areas = pending.filter(f => f.area), g = k => document.getElementById(k).value.trim();
+  const on = [...document.querySelectorAll('.b-on')].filter(c => c.checked).map(c => +c.dataset.i);
+  if (!on.length) { toast('Tick at least one field'); return; }
+  for (const i of on) {
+    const f = areas[i], p = Geo.guess(f.props), c = Geo.centroid(f.area);
+    put('fields', { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: p.grower || g('b_grower'), farm: p.farm || g('b_farm'), crop: g('b_crop'), acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' });
+  }
+  toast(`${on.length} field${on.length === 1 ? '' : 's'} created`); go({ name: 'map' });
+}
+
+/* ---------- Field page ---------- */
+function field() {
+  const f = fields.get(view.id); if (!f) return home();
+  const vs = fieldVisits(f.id), polys = geomOf(f), c = locOf(f);
+  after = () => fieldMap(f, vs);
+  return `<div class="title"><div><p class="muted small" style="margin:0 0 4px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}</p><h2>${esc(f.name)}</h2></div>
+    <div class="row"><button class="btn go" data-act="newVisit" data-id="${esc(f.id)}">+ Scouting visit</button><button class="btn" data-act="editField" data-id="${esc(f.id)}">Edit field</button></div></div>
+  <div class="sec"><dl class="facts">
+    <div><dt>Crop</dt><dd>${esc(cropLabel(f.crop))}${f.variety ? ` · ${esc(f.variety)}` : ''}</dd></div>
+    <div><dt>Acres</dt><dd>${esc(f.acres || '—')}${polys.length ? ` <span class="small muted">(boundary ${Geo.acres(polys).toFixed(1)})</span>` : ''}</dd></div>
+    <div><dt>Planted</dt><dd>${f.planted ? fmt(f.planted) : '—'}</dd></div>
+    <div><dt>Status</dt><dd>${pill(statusOf(f.id))}</dd></div>
+  </dl>${f.notes ? `<p style="margin:12px 0 0">${esc(f.notes)}</p>` : ''}</div>
+  <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Field map</h2>
+    <div class="row ${busy ? 'busy' : ''}"><button class="btn sm ${polys.length ? '' : 'go'}" data-act="drawField" data-id="${esc(f.id)}">${polys.length ? 'Edit boundary' : 'Draw boundary'}</button>${fileBtn('bfile', busy || 'Import file', 'btn sm')}
+    ${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}
+    ${polys.length ? `<button class="btn sm" data-act="dlBoundary" data-id="${esc(f.id)}">Export</button><button class="btn sm warn" data-act="rmBoundary" data-id="${esc(f.id)}">${armed === 'b' + f.id ? 'Tap again to remove' : 'Remove'}</button>` : ''}</div></div>
+    ${pending ? chooser() : ''}
+    ${polys.length || c ? '<div id="fmap" class="lmap"></div>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
+  </div>
+  <h2 style="font-size:26px;margin:20px 0 10px">Season history · ${vs.length} visit${vs.length === 1 ? '' : 's'}</h2>
+  <div class="list">${vs.map(v => `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${fmt(v.date)}${v.stage ? ` · ${esc(v.stage)}` : ''}</h3>
+    <div class="small">${(v.obs || []).filter(o => o.issue).map(o => `${esc(o.issue)} (${esc(o.sev)}${o.thr ? ', at threshold' : ''})`).join(' · ') || '<span class="muted">No issues recorded</span>'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'}` : ''}</div>
+    ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 140))}${v.rec.length > 140 ? '…' : ''}</div>` : ''}</div>${pill(v.action || 'none')}</button>`).join('') || '<p class="muted">No visits yet.</p>'}</div>`;
+}
+function fieldMap(f, vs) {
+  const el = document.getElementById('fmap'); if (!el) return;
+  const m = M.makeMap(el); maps.push(m); cleanups.push(M.gpsLayer(m));
+  const polys = geomOf(f), c = locOf(f), b = [];
+  if (polys.length) { const pg = L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .08, interactive: false }).addTo(m); b.push(...M.toLL(polys).flat(2)); }
+  else if (c) { L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: ACOL[statusOf(f.id)], fillOpacity: 1 }).addTo(m); b.push([c.lat, c.lng]); }
+  vs.forEach(v => (v.pins || []).forEach(p => { L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n, ACOL[v.action || 'none'], '#fff') }).bindTooltip(esc(`${fmt(v.date)}${p.label ? ' · ' + p.label : ''}`)).on('click', () => go({ name: 'report', id: v.id })).addTo(m); b.push([p.lat, p.lng]); }));
+  b.length > 1 ? m.fitBounds(b, { padding: [24, 24], maxZoom: 18 }) : m.setView(b[0], 16);
+}
+function chooser() {
+  const areas = pending.filter(f => f.area);
+  return `<div class="banner" style="border-color:var(--g2)"><b>This file has ${areas.length} boundaries — pick the one for this field.</b><div class="list" style="margin-top:8px">${areas.map((f, i) => `<button class="item" data-act="pickBoundary" data-id="${i}"><div><b>${esc(f.name)}</b> <span class="small muted">${esc(Object.values(Geo.guess(f.props)).filter(Boolean).join(' · '))}</span></div><span>${Geo.acres(f.area).toFixed(1)} ac</span></button>`).join('')}</div>
+  <div class="row" style="margin-top:8px"><button class="btn sm" data-act="cancelPick">Cancel</button></div></div>`;
+}
+function setBoundary(fid, area, why) {
+  const f = { ...fields.get(fid) }, c = Geo.centroid(area), ac = Geo.acres(area).toFixed(1);
+  f.geom = JSON.stringify(area); if (c) { f.lat = c[1].toFixed(6); f.lng = c[0].toFixed(6); } f.acres = ac;
+  put('fields', f); pending = null; busy = ''; armed = null; toast(`Boundary saved — ${ac} acres${why ? ' ' + why : ''}`);
+}
+
+/* ---------- Field form ---------- */
+function fieldForm() {
+  const f = view.id ? fields.get(view.id) : { crop: 'soybean', grower: filter.grower };
+  const ng = view.geom ? Geo.acres(view.geom).toFixed(1) : '';
+  const inp = (k, l, t = 'text', x = '', v = f[k]) => `<div><label for="f_${k}">${l}</label><input id="f_${k}" type="${t}" value="${esc(v || '')}" ${x}></div>`;
+  return `<div class="title"><h2>${view.id ? 'Edit field' : 'New field'}</h2>${ng ? `<p class="muted" style="margin:0">Boundary drawn · ${ng} acres</p>` : ''}</div>
+  <form id="fform" class="sec"><div class="grid">
+    ${inp('name', 'Field name', 'text', 'required')}
+    <div><label for="f_grower">Grower</label><input id="f_grower" list="glist" value="${esc(f.grower || '')}"><datalist id="glist">${growers().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
+    ${inp('farm', 'Farm / operation')}
+    <div><label for="f_crop">Crop</label><select id="f_crop">${Object.entries(CROPS).map(([k, c]) => `<option value="${k}" ${k === f.crop ? 'selected' : ''}>${c.label}</option>`).join('')}${f.crop && !CROPS[f.crop] ? `<option value="${esc(f.crop)}" selected>${esc(cropLabel(f.crop))}</option>` : ''}</select></div>
+    ${inp('variety', 'Hybrid / variety')}
+    ${inp('acres', 'Acres', 'number', 'step="0.1" min="0" inputmode="decimal"', ng || f.acres)}
+    ${inp('planted', 'Planting date', 'date')}
+    ${view.geom ? '' : inp('lat', 'Latitude', 'text', 'inputmode="decimal" placeholder="e.g. 46.2652"') + inp('lng', 'Longitude', 'text', 'inputmode="decimal" placeholder="e.g. -96.6059"')}
+  </div>
+  <div style="margin-top:12px"><label for="f_notes">Notes (rotation, tillage, drainage tile, history)</label><textarea id="f_notes">${esc(f.notes || '')}</textarea></div>
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save field</button><button class="btn" type="button" data-act="${view.id ? 'field' : 'map'}" data-id="${esc(view.id || '')}">Cancel</button>
+  ${view.id ? `<button class="btn warn" type="button" data-act="delField" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'f' + view.id ? 'Tap again to delete field and its visits' : 'Delete field'}</button>` : ''}</div></form>`;
+}
+function saveField() {
+  const g = k => document.getElementById('f_' + k)?.value.trim() ?? '';
+  const base = view.id ? fields.get(view.id) : { id: uid(), created: today() };
+  const o = { ...base, name: g('name'), grower: g('grower'), farm: g('farm'), crop: g('crop'), variety: g('variety'), acres: g('acres'), planted: g('planted'), notes: g('notes') };
+  if (!view.geom) { o.lat = g('lat'); o.lng = g('lng'); }
+  if (view.geom) { const c = Geo.centroid(view.geom); o.geom = JSON.stringify(view.geom); o.lat = c[1].toFixed(6); o.lng = c[0].toFixed(6); }
+  if (!o.name) { toast('Give the field a name'); return; }
+  put('fields', o); toast('Field saved'); go({ name: 'field', id: o.id });
+}
+
+/* ---------- Visit form ---------- */
+function visitForm() {
+  if (!fields.size) return `<div class="empty"><h2>Add a field first</h2><p class="muted">Scouting visits are filed under a field.</p><button class="btn go" data-act="mNewField">Draw a field on the map</button></div>`;
+  if (!draft) {
+    const old = view.vid ? visits.get(view.vid) : null;
+    draft = old ? JSON.parse(JSON.stringify(old)) : { id: uid(), fieldId: view.id || nearestField() || filter.lastField || [...fields.keys()][0], date: today(), obs: [{ cat: 'Insect', sev: 'None' }], photos: [], pins: [], action: 'none' };
+    draft.pins = draft.pins || []; draft.photos = draft.photos || [];
+  }
+  const d = draft, f = fields.get(d.fieldId) || {}, crop = f.crop || 'other', st = (CROPS[crop] || CROPS.other).stages;
+  after = bindVisit;
+  const opts = [...fields.values()].sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
+  return `<div class="title"><h2>${view.vid ? 'Edit visit' : 'Scouting visit'}</h2></div><form id="vform">
+  <div class="sec"><div class="grid">
+    <div><label for="v_field">Field</label><select id="v_field">${opts.map(x => `<option value="${esc(x.id)}" ${x.id === d.fieldId ? 'selected' : ''}>${esc(x.name)}${x.grower ? ' — ' + esc(x.grower) : ''}</option>`).join('')}</select></div>
+    <div><label for="v_date">Date</label><input id="v_date" type="date" value="${esc(d.date)}"></div>
+    <div><label for="v_stage">Growth stage</label>${st.length ? `<select id="v_stage"><option value="">—</option>${st.map(s => `<option ${s === d.stage ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : `<input id="v_stage" value="${esc(d.stage || '')}">`}</div>
+    <div><label for="v_scout">Scouted by</label><input id="v_scout" value="${esc(d.scout || localStorage.getItem('fs:scout') || '')}"></div>
+    <div><label for="v_stand">Stand (plants/acre)</label><input id="v_stand" inputmode="numeric" value="${esc(d.stand || '')}"></div>
+    <div><label for="v_cond">Conditions</label><input id="v_cond" placeholder="e.g. 78°F, dry, light wind" value="${esc(d.cond || '')}"></div>
+  </div></div>
+  <div class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Observations</h2><button class="btn sm" type="button" data-act="addObs">+ Add observation</button></div><div id="obsList">${d.obs.map((o, i) => obsRow(o, i, crop)).join('')}</div></div>
+  <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
+    <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
+    <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
+  <div class="sec"><h2>Photos</h2>${fileBtn('v_photo', '📷 Add photos')}<span id="upmsg" class="small muted"></span>
+    <div class="thumbs" id="thumbs">${d.photos.map(thumb).join('')}</div></div>
+  <div class="sec"><h2>Recommendation</h2><div class="grid" style="margin-bottom:10px">
+      <div><label for="v_action">Status</label><select id="v_action">${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === d.action ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div><label for="v_follow">Re-scout / follow-up by</label><input id="v_follow" type="date" value="${esc(d.followUp || '')}"></div></div>
+    <div class="row small" style="margin-bottom:10px">Quick follow-up: ${[3, 5, 7, 14].map(n => `<button type="button" class="btn sm" data-act="fu" data-id="${n}">+${n} days</button>`).join('')}</div>
+    <label for="v_rec">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>
+    <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
+  <div class="row"><button class="btn go" type="submit">Save visit</button><button class="btn" type="button" data-act="${view.vid ? 'report' : 'back'}" data-id="${esc(view.vid || '')}">Cancel</button></div></form>`;
+}
+const thumb = p => `<figure><img data-photo="${esc(p)}" alt="Scouting photo"><button type="button" data-act="rmPhoto" data-id="${esc(p)}" aria-label="Remove photo">×</button></figure>`;
+function nearestField() {
+  const p = M.gps.pos; if (!p) return null;
+  let best = null, bd = 1500;
+  for (const f of fields.values()) { const c = locOf(f); if (!c) continue; const dd = M.dist([c.lng, c.lat], [p.lng, p.lat]); if (dd < bd) { bd = dd; best = f.id; } }
+  return best;
+}
+function obsRow(o, i, crop) {
+  return `<div class="obs" data-i="${i}"><div><label>Type</label><select class="o-cat">${CATS.map(c => `<option ${c === o.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    <div class="issue"><label>Issue</label><input class="o-issue" list="dl${i}" value="${esc(o.issue || '')}" placeholder="Start typing or pick"><datalist id="dl${i}">${sugg(crop, o.cat).map(s => `<option value="${esc(s)}">`).join('')}</datalist></div>
+    <div><label>Severity</label><select class="o-sev">${SEV.map(s => `<option ${s === o.sev ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <div><label>Count / % / measure</label><input class="o-meas" value="${esc(o.meas || '')}" placeholder="e.g. 250 aphids/plant"></div>
+    <div><label class="chk"><input type="checkbox" class="o-thr" ${o.thr ? 'checked' : ''}> At threshold</label></div>
+    <div class="note"><input class="o-note" value="${esc(o.note || '')}" placeholder="Where in the field, pattern, notes" aria-label="Observation notes"></div>
+    <div class="note" style="text-align:right"><button type="button" class="btn sm warn" data-act="rmObs" data-id="${i}">Remove</button></div></div>`;
+}
+function readPins() { document.querySelectorAll('.pinrow').forEach(r => { const p = draft.pins.find(x => x.n === +r.dataset.n); if (p) p.label = r.querySelector('.p-label').value.trim(); }); }
+function readVisit() {
+  const g = id => document.getElementById(id)?.value.trim() ?? '';
+  Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: g('v_scout'), stand: g('v_stand'), cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), rec: g('v_rec'), notes: g('v_notes') });
+  draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
+  readPins();
+}
+let vmap = null, pinLayer = null;
+function bindVisit() {
+  document.getElementById('v_field').onchange = () => { readVisit(); draft.stage = ''; render(); };
+  document.getElementById('obsList').addEventListener('change', e => {
+    if (e.target.classList.contains('o-issue')) pinRows();
+    if (!e.target.classList.contains('o-cat')) return;
+    const r = e.target.closest('.obs'), crop = fields.get(draft.fieldId)?.crop || 'other';
+    r.querySelector('datalist').innerHTML = sugg(crop, e.target.value).map(s => `<option value="${esc(s)}">`).join('');
+  });
+  M.gps.start(); cleanups.push(() => { if (view.name !== 'visitForm' && !mapState.locate) M.gps.stop(); });
+  const f = fields.get(draft.fieldId) || {}, polys = geomOf(f), c = locOf(f);
+  vmap = M.makeMap(document.getElementById('vmap')); maps.push(vmap); cleanups.push(M.gpsLayer(vmap), () => { vmap = null; });
+  if (polys.length) { L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .06, interactive: false }).addTo(vmap); vmap.fitBounds(M.toLL(polys).flat(2), { padding: [20, 20] }); }
+  else if (draft.pins.length) vmap.fitBounds(draft.pins.map(p => [p.lat, p.lng]), { padding: [40, 40], maxZoom: 17 });
+  else if (c) vmap.setView([c.lat, c.lng], 16);
+  else if (M.gps.pos) vmap.setView([M.gps.pos.lat, M.gps.pos.lng], 17);
+  else vmap.setView([CFG.startView.lat, CFG.startView.lng], CFG.startView.zoom);
+  pinLayer = L.layerGroup().addTo(vmap);
+  vmap.on('click', e => addPin(e.latlng.lat, e.latlng.lng, ''));
+  drawPins();
+}
+function drawPins() {
+  if (!pinLayer) return; pinLayer.clearLayers();
+  draft.pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n), draggable: true }).on('dragend', e => { const q = e.target.getLatLng(); p.lat = +q.lat.toFixed(6); p.lng = +q.lng.toFixed(6); pinRows(); }).addTo(pinLayer));
+  pinRows();
+}
+function pinRows() {
+  readPins();
+  const issues = [...document.querySelectorAll('.o-issue')].map(i => i.value.trim()).filter(Boolean);
+  const dl = document.getElementById('obsIssues'); if (dl) dl.innerHTML = issues.map(s => `<option value="${esc(s)}">`).join('');
+  const el = document.getElementById('pinList'); if (!el) return;
+  el.innerHTML = draft.pins.map(p => `<div class="pinrow" data-n="${p.n}"><b>${p.n}</b><input class="p-label" list="obsIssues" value="${esc(p.label || '')}" placeholder="What's here — e.g. Waterhemp patch, wet spot" aria-label="Spot ${p.n} note">
+    <a class="small co" href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}${p.acc ? ` ±${Math.round(p.acc)} m` : ''}</a><button type="button" class="btn sm warn" data-act="rmPin" data-id="${p.n}" aria-label="Remove spot ${p.n}">×</button></div>`).join('');
+}
+function addPin(lat, lng, label, acc) {
+  readPins(); const n = draft.pins.reduce((m, p) => Math.max(m, p.n), 0) + 1;
+  draft.pins.push({ n, lat: +(+lat).toFixed(6), lng: +(+lng).toFixed(6), label, ...(acc ? { acc: Math.round(acc) } : {}) }); drawPins();
+  if (!label) document.querySelector(`.pinrow[data-n="${n}"] .p-label`)?.focus({ preventScroll: true });
+}
+async function shrink(file, max = 1600) {
+  const bmp = await createImageBitmap(file);
+  for (const [w, q] of [[max, .82], [1280, .75], [1024, .7], [800, .65]]) {
+    const s = Math.min(1, w / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', q); if (url.length < 850000) return url;
+  }
+  throw new Error('Photo too large');
+}
+async function addPhotos(files) {
+  const msg = document.getElementById('upmsg');
+  for (const [k, file] of files.entries()) {
+    if (msg) msg.textContent = ` Saving ${k + 1} of ${files.length}…`;
+    try { const data = await shrink(file), id = uid(); await store.putPhoto({ id, data, visitId: draft.id, created: new Date().toISOString() }); photoCache.set(id, data); draft.photos.push(id); document.getElementById('thumbs')?.insertAdjacentHTML('beforeend', thumb(id)); hydratePhotos(); }
+    catch (e) { toast(e?.message || 'Could not add that photo'); }
+  }
+  if (msg) msg.textContent = '';
+}
+async function photoData(id) { if (photoCache.has(id)) return photoCache.get(id); const p = await store.getPhoto(id); const d = p?.data || ''; if (d) photoCache.set(id, d); return d; }
+function hydratePhotos() { document.querySelectorAll('img[data-photo]:not([src])').forEach(async img => { const d = await photoData(img.dataset.photo); if (d && d.startsWith('data:image/')) img.src = d; else img.alt = 'Photo not synced yet'; }); }
+function saveVisit() {
+  readVisit();
+  if (!fields.get(draft.fieldId)) { toast('Pick a field'); return; }
+  draft.obs = draft.obs.filter(o => o.issue || o.meas || o.note);
+  draft.updated = new Date().toISOString();
+  try { localStorage.setItem('fs:scout', draft.scout); } catch {}
+  filter.lastField = draft.fieldId;
+  const v = draft; put('visits', v); toast('Visit saved'); go({ name: 'report', id: v.id });
+}
+
+/* ---------- Report ---------- */
+function reportBody(v, img = id => '', liveMap = false) {
+  const f = fields.get(v.fieldId) || {}, obs = (v.obs || []).filter(o => o.issue || o.meas), pins = v.pins || [];
+  const svg = pins.length && !liveMap ? Geo.svg(geomOf(f), pins) : null;
+  return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
+  <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
+  <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(f.crop))}${f.variety ? ` · ${esc(f.variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>
+    ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Conditions</dt><dd>${esc(v.cond || '—')}</dd></div>
+    <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
+  <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
+  ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
+  ${pins.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Trouble spots</h3>${liveMap ? '<div id="rmap" class="lmap"></div>' : svg?.html || ''}
+  <table style="margin-top:8px"><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
+  <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3><p style="white-space:pre-wrap;margin:0">${esc(v.rec || 'Continue regular scouting.')}</p>
+  ${(v.photos || []).length ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
+}
+function report() {
+  const v = visits.get(view.id); if (!v) return home();
+  after = () => {
+    const el = document.getElementById('rmap'); if (!el) return;
+    const f = fields.get(v.fieldId) || {}, m = M.makeMap(el); maps.push(m);
+    const polys = geomOf(f), b = v.pins.map(p => [p.lat, p.lng]);
+    if (polys.length) { L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .06, interactive: false }).addTo(m); b.push(...M.toLL(polys).flat(2)); }
+    v.pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n) }).bindTooltip(esc(p.label || 'Spot ' + p.n)).addTo(m));
+    m.fitBounds(b, { padding: [24, 24], maxZoom: 18 });
+  };
+  return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span>
+    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
+  <div class="rep">${reportBody(v, undefined, true)}</div>
+  ${v.notes ? `<div class="sec" style="margin-top:14px;max-width:900px"><h2 style="font-size:20px">Internal notes</h2><p style="margin:0;white-space:pre-wrap">${esc(v.notes)}</p></div>` : ''}
+  <div class="row" style="margin-top:14px">${v.followUp && !v.followDone ? `<button class="btn" data-act="done" data-id="${esc(v.id)}">Mark follow-up done</button>` : ''}<button class="btn warn" data-act="delVisit" data-id="${esc(v.id)}">${armed === 'v' + v.id ? 'Tap again to delete' : 'Delete visit'}</button></div>`;
+}
+function reportText(v) {
+  const f = fields.get(v.fieldId) || {}, L2 = [`Scouting report — ${f.name || ''}${f.grower ? ' (' + f.grower + ')' : ''}`, `${fmt(v.date)} · ${cropLabel(f.crop)}${v.stage ? ' at ' + v.stage : ''}`, `Status: ${ACT[v.action || 'none']}`, ''];
+  const obs = (v.obs || []).filter(o => o.issue || o.meas);
+  L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
+  obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
+  if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
+  L2.push('', 'Recommendation:', v.rec || 'Continue regular scouting.');
+  if (v.followUp) L2.push('', `Next check: ${fmt(v.followUp)}`);
+  if (v.scout) L2.push('', `— ${v.scout}`);
+  return L2.join('\n');
+}
+const safe = s => String(s || 'field').replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'field';
+async function shareFile(name, data, type) {
+  const file = new File([data], name, { type });
+  try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; } } catch (e) { if (e?.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+async function shareReport(id) {
+  const v = visits.get(id), f = fields.get(v.fieldId) || {}, urls = {};
+  for (const p of v.photos || []) urls[p] = await photoData(p);
+  const css = `.replogo{float:right;height:72px;width:auto;margin:0 0 8px 16px}body{font:15px/1.5 Arial,sans-serif;color:#152018;max-width:860px;margin:24px auto;padding:0 16px}h2,h3{font-family:"Arial Narrow",Arial,sans-serif;color:#1f4d2b}.muted{color:#566358}.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 16px}.facts dt{font-size:12px;color:#566358}.facts dd{margin:0;font-weight:bold}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px;border-bottom:1px solid #d9dfd2;vertical-align:top}.pill{font-size:12px;font-weight:bold;padding:2px 8px;border:1.5px solid currentColor;border-radius:99px}.p-treat{color:#a8241c}.p-monitor{color:#8a5900}.p-none{color:#2d6a3a}.map{width:100%;max-width:700px;height:auto;border:1px solid #d9dfd2;border-radius:8px}.photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.photos img{width:100%;border-radius:6px}`;
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scouting report ${esc(f.name || '')} ${esc(v.date)}</title><style>${css}</style></head><body>${reportBody(v, p => urls[p] || '')}</body></html>`;
+  await shareFile(`Scouting report ${safe(f.name)} ${v.date}.html`, html, 'text/html');
+}
+
+/* ---------- Follow-ups ---------- */
+function follow() {
+  const t = today(), vs = [...visits.values()].filter(v => v.followUp && !v.followDone).sort((a, b) => a.followUp.localeCompare(b.followUp));
+  return `<div class="title"><h2>Follow-ups</h2><p class="muted" style="margin:0">${vs.filter(v => v.followUp <= t).length} due or overdue</p></div>
+  <div class="list">${vs.map(v => { const od = v.followUp < t, due = v.followUp === t, f = fields.get(v.fieldId) || {};
+    return `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(fname(v.fieldId))}</h3><div class="small muted">${esc(f.grower || '')} · last visit ${fmt(v.date)}${v.stage ? ' at ' + esc(v.stage) : ''}</div>
+    <div class="small">${(v.obs || []).filter(o => o.issue).map(o => esc(o.issue)).join(', ') || 'Re-scout'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'} to re-check` : ''}</div></div>
+    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>`;
+}
+
+/* ---------- Settings ---------- */
+function settings() {
+  after = async () => { const i = await M.cacheInfo(), el = document.getElementById('cinfo'); if (el) el.textContent = `${i.tiles.toLocaleString()} map tiles saved · ${(i.used / 1e6).toFixed(0)} MB used on this device${i.quota ? ` of ${(i.quota / 1e9).toFixed(1)} GB available` : ''}`; };
+  const cloud = store.mode === 'cloud', mem = [...members.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return `<div class="title"><h2>Settings</h2></div>
+  <div class="sec"><h2>Account & sync</h2>${cloud ? `<p style="margin-top:0">Signed in as <b>${esc(user.email)}</b>${user.isOwner ? ' (owner)' : ''}. Your data syncs to every device you sign in on, and saves on this iPad when there's no signal — it catches up when you're back in range.</p>
+    <p class="small" id="syncmsg">${pendingCols.size ? 'Some changes are waiting for signal to sync.' : navigator.onLine ? 'Everything is synced.' : 'Offline — changes are saved here and will sync later.'}</p>
+    <div class="row"><button class="btn" data-act="syncNow">Check sync</button><button class="btn" data-act="signOut">Sign out</button></div>` :
+    `<p style="margin-top:0"><b>This device only.</b> Data is saved on this device and doesn't sync. To sync between devices, add your Firebase settings to <code>config.js</code> (see the setup guide).</p>`}</div>
+  ${cloud && user.isOwner ? `<div class="sec"><h2>Team</h2><p class="small" style="margin-top:0">People you add here can sign in with that email and see and edit all fields and visits. They create their own password on the sign-in screen.</p>
+    <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}</div><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
+    <form id="mform" class="row" style="margin-top:10px"><input id="m_email" type="email" placeholder="scout@example.com" style="flex:1 1 220px" aria-label="Email to add"><button class="btn go" type="submit">Add</button></form></div>` : ''}
+  <div class="sec"><h2>Offline map imagery</h2><p class="small" id="cinfo">Checking…</p><p class="small muted">Save imagery from the Map tab with Save offline. Viewed tiles are also kept automatically.</p><button class="btn warn" data-act="clearTiles">${armed === 'tiles' ? 'Tap again to delete saved imagery' : 'Delete saved imagery'}</button></div>
+  <div class="sec"><h2>Your data</h2><div class="row"><button class="btn" data-act="csv">Export visits (CSV)</button><button class="btn" data-act="backup">Back up everything (.json)</button>${fileBtn('impfile', busy || 'Import a backup')}</div>
+    <p class="small muted">Import a backup from the Claude version of Field scout (Fields page → Back up everything) or from this app. Items with the same ID are updated, not duplicated.</p></div>
+  <div class="sec"><h2>On the iPad</h2><p class="small" style="margin:0">Install: in Safari tap Share → <b>Add to Home Screen</b>. Location: allow it when asked; if you said no, go to Settings → Privacy & Security → Location Services → Safari Websites → While Using. Keep the app on screen while recording a drive — the iPad stops GPS for apps in the background.</p></div>`;
+}
+async function importBackup(file) {
+  busy = 'Importing…'; render();
+  try {
+    const j = JSON.parse(await file.text());
+    if (!Array.isArray(j.fields) || !Array.isArray(j.visits)) throw new Error('That is not a Field scout backup');
+    const ph = Object.entries(j.photos || {});
+    j.fields.forEach(f => put('fields', f));
+    for (const [i, [id, data]] of ph.entries()) {
+      busy = `Importing photos ${i + 1} of ${ph.length}…`; const el = document.querySelector('label[for=impfile]'); if (el) el.textContent = busy;
+      try { const small = data.length < 850000 ? data : await shrink(await (await fetch(data)).blob()); await store.putPhoto({ id, data: small, created: new Date().toISOString() }); photoCache.set(id, small); } catch {}
+    }
+    j.visits.forEach(v => put('visits', v));
+    busy = ''; toast(`Imported ${j.fields.length} fields, ${j.visits.length} visits, ${ph.length} photos`); go({ name: 'map' });
+  } catch (e) { busy = ''; render(); toast(e.message || 'Could not import that file'); }
+}
+async function csv() {
+  const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const rows = [['Date', 'Grower', 'Farm', 'Field', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Recommendation']];
+  [...visits.values()].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(v => {
+    const f = fields.get(v.fieldId) || {}, base = [v.date, f.grower, f.farm, f.name, cropLabel(f.crop), f.acres, v.stage, v.scout, v.stand];
+    const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), v.rec];
+    ((v.obs || []).length ? v.obs : [{}]).forEach(o => rows.push([...base, o.cat, o.issue, o.sev, o.meas, o.thr ? 'Yes' : '', o.note, ...tail]));
+  });
+  await shareFile(`Scouting visits ${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
+}
+async function backup() {
+  toast('Preparing backup…'); const photos = {};
+  for (const id of new Set([...visits.values()].flatMap(v => v.photos || []))) { const d = await photoData(id); if (d) photos[id] = d; }
+  await shareFile(`Field scout backup ${today()}.json`, JSON.stringify({ app: 'field-scout', version: 1, exported: new Date().toISOString(), fields: [...fields.values()], visits: [...visits.values()], photos }), 'application/json');
+}
+
+/* ---------- Sample data ---------- */
+function sample() {
+  const t = today(), box = (a, b, w, h) => [[[[a, b], [a, b + h], [a + w, b + h], [a + w, b], [a, b]]]];
+  const mk = (name, crop, g, notes, planted) => { const c = Geo.centroid(g); return { id: uid(), name, grower: 'Sample — Hansen Farms', farm: 'Home place', crop, acres: Geo.acres(g).toFixed(1), planted: addDays(t, planted), geom: JSON.stringify(g), lat: c[1].toFixed(6), lng: c[0].toFixed(6), notes }; };
+  const A = mk('Section 12 NE', 'sugarbeet', box(-96.7420, 46.2950, 0.01047, 0.00728), 'Beets after wheat. Rhizoctonia history on the east side.', -70);
+  const B = mk('Section 13 N½ of NE', 'sunflower', box(-96.7420, 46.2870, 0.01047, 0.00364), 'Sunflowers after soybeans.', -60);
+  put('fields', A); put('fields', B);
+  put('visits', { id: uid(), fieldId: A.id, date: addDays(t, -8), stage: 'Row closure', scout: 'You', obs: [{ cat: 'Disease', issue: 'Cercospora leaf spot', sev: 'Low', meas: 'Few spots on older leaves', thr: false, note: 'East half' }], pins: [{ n: 1, lat: 46.2987, lng: -96.7326, label: 'Cercospora leaf spot' }], photos: [], action: 'monitor', followUp: addDays(t, -1), rec: 'Early Cercospora on the east side. Keep the fungicide program on schedule and re-scout in a week.' });
+  put('visits', { id: uid(), fieldId: B.id, date: addDays(t, -2), stage: 'R5.1', scout: 'You', obs: [{ cat: 'Insect', issue: 'Red sunflower seed weevil', sev: 'High', meas: 'Above threshold on edges', thr: true, note: 'North edge' }], pins: [{ n: 1, lat: 46.2904, lng: -96.7360, label: 'Heaviest weevil counts' }], photos: [], action: 'treat', followUp: addDays(t, 5), rec: 'Seed weevil above the economic threshold at early bloom. Recommend an insecticide application this week.' });
+  M.setPref('view', JSON.stringify({ lat: 46.293, lng: -96.737, z: 15 }));
+  toast('Sample fields added near Wahpeton — delete them when you’re done'); go({ name: 'map' });
+}
+
+/* ---------- events ---------- */
+const acts = {
+  map: () => go({ name: 'map' }), home: () => go({ name: 'home' }), follow: () => go({ name: 'follow' }), settings: () => go({ name: 'settings' }), bulk: () => go({ name: 'bulk' }),
+  field: id => go({ name: 'field', id }), newField: () => go({ name: 'fieldForm' }), editField: id => go({ name: 'fieldForm', id }),
+  newVisit: id => go({ name: 'visitForm', id: id || (view.name === 'field' ? view.id : '') }),
+  editVisit: id => go({ name: 'visitForm', vid: id }), report: id => go({ name: 'report', id }),
+  back: () => go(view.id ? { name: 'field', id: view.id } : { name: 'map' }),
+  authMode: m => { view.auth = m; render(); },
+  verified: async () => { const ok = await store.refresh().catch(() => false); if (!ok) { toast('Not verified yet — open the link in the email first'); return; } user = { ...user, verified: true }; subscribeAll(); render(); },
+  resend: async () => { try { await store.resend(); toast('Verification email sent'); } catch { toast('Wait a minute before sending another'); } },
+  signOut: async () => { await store.signOut(); location.reload(); },
+  retry: () => location.reload(),
+  syncNow: async (_, b) => { b.textContent = 'Checking…'; const t = new Promise(r => setTimeout(() => r('timeout'), 8000)); const r = await Promise.race([store.pending().then(() => 'ok'), t]); b.textContent = 'Check sync'; toast(r === 'ok' ? 'Everything is synced' : 'Still waiting for signal — your changes are safe on this device'); },
+  /* map */
+  mSpots: () => { mapState.spots = !mapState.spots; document.querySelector('[data-act=mSpots]')?.classList.toggle('on', mapState.spots); drawFieldLayer(); },
+  mFit: () => { const b = fitBounds(); if (b && big) big.fitBounds(b, { padding: [30, 30] }); },
+  mLocate: async () => {
+    if (M.gps.id != null) { M.gps.stop(); mapState.locate = false; document.getElementById('m_loc')?.classList.remove('on'); return; }
+    M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on');
+    try { const p = await M.gps.once(); big?.setView([p.lat, p.lng], Math.max(big.getZoom(), 16)); } catch (e) { toast(M.gpsError(e)); }
+  },
+  mNewField: () => { mapState.draw = 'new'; mapState.panel = null; if (view.name === 'map') render(); else go({ name: 'map' }); },
+  drawField: id => { mapState.draw = id; view = { name: 'map' }; render(); },
+  mOffline: () => { if (!big) return; mapState.saving = { opts: offlineOptions() }; drawPanel(); },
+  offGo: async i => {
+    const s = mapState.saving, o = s.opts[+i]; if (!o.urls.length) { toast('Zoom in closer first'); return; }
+    if (o.urls.length > 60000) { toast('That is too much imagery at once — filter to one grower or zoom in'); return; }
+    s.total = o.urls.length; s.n = 0; s.fail = 0; s.running = true; s.ctl = new AbortController(); drawPanel();
+    let last = 0;
+    try { await M.prefetch(o.urls, (n, fail) => { s.n = n; s.fail = fail; if (Date.now() - last > 300) { last = Date.now(); drawPanel(); } }, s.ctl.signal); } catch (e) { toast(e.message); }
+    s.running = false; s.done = true; drawPanel(); toast('Imagery saved for offline use');
+  },
+  offStop: () => mapState.saving?.ctl?.abort(),
+  offClose: () => { mapState.saving?.ctl?.abort(); mapState.saving = null; drawPanel(); },
+  dUndo: () => { tool.undo(); drawPanel(); }, dClear: () => { tool.clear(); drawPanel(); },
+  dGps: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { const p = await M.gps.once(); tool.addPoint([p.lng, p.lat]); drawPanel(); big.panTo([p.lat, p.lng]); toast(`Point added (±${Math.round(p.acc)} m)`); } catch (e) { toast(M.gpsError(e)); } },
+  dRec: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { await M.gps.once(); tool.startRec(); drawPanel(); toast('Recording — drive the field edge. Keep this screen open.'); } catch (e) { toast(M.gpsError(e)); } },
+  dRecStop: () => { tool.stopRec(); drawPanel(); },
+  dCancel: () => { const d = mapState.draw; mapState.draw = null; if (d && d !== 'new' && fields.has(d)) go({ name: 'field', id: d }); else render(); },
+  dSave: () => {
+    const polys = tool.polys(); if (!polys.length) { toast('Add at least 3 corners'); return; }
+    const d = mapState.draw; mapState.draw = null;
+    if (d === 'new') go({ name: 'fieldForm', geom: polys });
+    else { setBoundary(d, polys); go({ name: 'field', id: d }); }
+  },
+  /* visit */
+  addObs: () => { readVisit(); draft.obs.push({ cat: 'Insect', sev: 'None' }); const crop = fields.get(draft.fieldId)?.crop || 'other'; document.getElementById('obsList').insertAdjacentHTML('beforeend', obsRow(draft.obs.at(-1), draft.obs.length - 1, crop)); },
+  rmObs: i => { readVisit(); draft.obs.splice(+i, 1); render(); },
+  rmPin: n => { readPins(); draft.pins = draft.pins.filter(p => p.n !== +n); drawPins(); },
+  pinHere: async (_, b) => { b.textContent = 'Getting GPS fix…'; try { const p = await M.gps.once(); addPin(p.lat, p.lng, '', p.acc); vmap?.setView([p.lat, p.lng], Math.max(vmap.getZoom(), 17)); toast(`Spot pinned (±${Math.round(p.acc)} m)`); } catch (e) { toast(M.gpsError(e)); } b.textContent = "📍 Pin where I'm standing"; },
+  rmPhoto: (id, b) => { draft.photos = draft.photos.filter(p => p !== id); b.closest('figure').remove(); store.delPhoto(id); },
+  fu: n => { const d = document.getElementById('v_date').value || today(); document.getElementById('v_follow').value = addDays(d, +n); },
+  /* field */
+  pickBoundary: i => { setBoundary(view.id, pending.filter(f => f.area)[+i].area); render(); },
+  cancelPick: () => { pending = null; render(); },
+  rmBoundary: id => { if (armed !== 'b' + id) { armed = 'b' + id; render(); return; } const f = { ...fields.get(id) }; delete f.geom; put('fields', f); armed = null; render(); toast('Boundary removed'); },
+  dlBoundary: id => { const f = fields.get(id); shareFile(`${safe(f.name)} boundary.geojson`, JSON.stringify(Geo.toGeoJSON(geomOf(f), { name: f.name, grower: f.grower || '', farm: f.farm || '', acres: f.acres || '' })), 'application/geo+json'); },
+  delField: id => { if (armed !== 'f' + id) { armed = 'f' + id; render(); return; } fieldVisits(id).forEach(v => { (v.photos || []).forEach(p => store.delPhoto(p)); del('visits', v.id); }); del('fields', id); toast('Field deleted'); go({ name: 'home' }); },
+  delVisit: id => { if (armed !== 'v' + id) { armed = 'v' + id; render(); return; } const v = visits.get(id); (v?.photos || []).forEach(p => store.delPhoto(p)); del('visits', id); toast('Visit deleted'); go(fields.has(v?.fieldId) ? { name: 'field', id: v.fieldId } : { name: 'home' }); },
+  done: id => { put('visits', { ...visits.get(id), followDone: true }); toast('Follow-up cleared'); render(); },
+  copy: async id => { try { await navigator.clipboard.writeText(reportText(visits.get(id))); toast('Report copied — paste into a text or email'); } catch { toast('Copy was blocked'); } },
+  shareRep: id => shareReport(id),
+  rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
+  clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
+  csv, backup, sample
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); acts[b.dataset.act]?.(b.dataset.id, b); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('label[for][role=button]')) { e.preventDefault(); document.getElementById(e.target.htmlFor)?.click(); } });
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const id = e.target.id;
+  if (id === 'fform') saveField(); else if (id === 'vform') saveVisit(); else if (id === 'bform') saveBulk(); else if (id === 'authform') submitAuth();
+  else if (id === 'mform') { const em = document.getElementById('m_email').value.trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast('Enter an email address'); return; } put('members', { id: em, added: today(), by: user.email }); render(); toast(`${em} added — they can now create an account with that email`); }
+});
+app.addEventListener('input', e => { if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+app.addEventListener('change', async e => {
+  const id = e.target.id;
+  if (id === 'fg') { filter.grower = e.target.value; render(); }
+  if (id === 'fs') { filter.status = e.target.value; render(); }
+  if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
+  if (id === 'm_layer') { M.setPref('layer', e.target.value); maps.forEach(m => M.setLayer(m, e.target.value)); }
+  if (e.target.type !== 'file') return;
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  if (id === 'v_photo') return addPhotos(files);
+  if (id === 'impfile') return importBackup(files[0]);
+  if (id === 'wfile') {
+    readVisit(); let feats; try { feats = await Geo.read(files); } catch (err) { toast(err.message || 'Could not read that file'); return; }
+    const pts = feats.filter(f => f.pt); if (!pts.length) { toast('No GPS points (waypoints) in that file'); return; }
+    pts.forEach(p => { const n = draft.pins.reduce((m, x) => Math.max(m, x.n), 0) + 1; draft.pins.push({ n, lat: +p.pt[1].toFixed(6), lng: +p.pt[0].toFixed(6), label: /^(point|shape|waypoint|wpt)\s*\d*$/i.test(p.name) ? '' : p.name }); });
+    drawPins(); toast(`${pts.length} spot${pts.length === 1 ? '' : 's'} added`); return;
+  }
+  const feats = await readFiles(files); if (!feats) return;
+  const areas = feats.filter(f => f.area);
+  if (!areas.length) { render(); toast(feats.length ? 'That file has only points — no boundary or track.' : 'No shapes found in that file'); return; }
+  if (id === 'bulkfile') { pending = feats; render(); return; }
+  if (id === 'bfile') { if (areas.length === 1) { setBoundary(view.id, areas[0].area, areas[0].line ? 'from your GPS track' : ''); render(); return; } pending = feats; render(); }
+});
+
+/* ---------- data + startup ---------- */
+const editing = () => ['visitForm', 'fieldForm', 'bulk'].includes(view.name) || !!pending || !!busy;
+function setSync() {
+  const el = document.getElementById('sync'); if (!el) return;
+  const off = !navigator.onLine || pendingCols.size;
+  el.className = 'sync' + (store?.mode === 'local' ? '' : off ? ' off' : '');
+  el.title = store?.mode === 'local' ? 'Saved on this device' : !navigator.onLine ? 'Offline — changes saved on this device' : pendingCols.size ? 'Syncing…' : 'Synced';
+}
+addEventListener('online', setSync); addEventListener('offline', setSync);
+function onData(col, map) {
+  let last = '';
+  return (rows, meta) => {
+    meta?.hasPendingWrites ? pendingCols.add(col) : pendingCols.delete(col); setSync();
+    const sig = JSON.stringify(rows); if (sig === last && loaded[col]) return; last = sig;
+    map.clear(); rows.forEach(r => map.set(r.id, r)); loaded[col] = true; denied = false;
+    if (view.name === 'map' && big && !gateView()) { drawFieldLayer(); if (!mapState.draw && !mapState.saving) drawPanel(); return; }
+    if (!editing()) render();
+  };
+}
+let subs = [];
+function subscribeAll() {
+  subs.forEach(u => u?.()); subs = [];
+  const err = e => { if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Sync problem: ' + (e?.message || e)); };
+  subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err));
+  if (store.mode === 'cloud' && user?.isOwner) subs.push(store.subscribe('members', rows => { members.clear(); rows.forEach(r => members.set(r.id, r)); if (view.name === 'settings') render(); }, () => {}));
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+(async () => {
+  try { store = await createStore(CFG); }
+  catch (e) { app.innerHTML = `<div class="auth sec"><h2>Can't start</h2><p>${esc(e.message || e)}</p><p class="small muted">The first launch needs an internet connection to load the map and sync tools.</p><button class="btn go" data-act="retry">Try again</button></div>`; return; }
+  store.onError = (e, c) => { if (c === 'members') { members.clear(); toast('Only the account owner can change the team'); render(); return; } if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Could not save: ' + (e?.message || e)); };
+  user = undefined; render();
+  store.start(u => { user = u; denied = false; if (u && (u.verified || store.mode === 'local')) subscribeAll(); render(); setSync(); });
+})();

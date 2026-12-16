@@ -1,0 +1,176 @@
+// Map pieces: imagery layers, GPS, boundary drawing/driving, offline tiles.
+const L = window.L;
+const E = 20037508.342789244;
+export const TILE_CACHE = 'fs-tiles-v1';
+
+/* ---------- imagery ---------- */
+const BASE = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/';
+const TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/';
+export const baseUrl = (z, x, y) => `${BASE}${z}/${y}/${x}`;
+export const naipUrl = (z, x, y) => {
+  const s = 2 * E / 2 ** z, minx = -E + x * s, maxy = E - y * s;
+  return `https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image`;
+};
+const NaipLayer = L.TileLayer.extend({ getTileUrl(c) { return naipUrl(c.z, c.x, c.y); } });
+const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
+export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names (zoomed out)' };
+const pref = (k, d) => { try { return localStorage.getItem('fs:' + k) ?? d; } catch { return d; } };
+export const setPref = (k, v) => { try { localStorage.setItem('fs:' + k, v); } catch {} };
+
+export function makeMap(el, opts = {}) {
+  const map = L.map(el, { maxZoom: 21, zoomControl: true, tap: true, ...opts });
+  map._fsLayers = [];
+  setLayer(map, pref('layer', 'naip'));
+  return map;
+}
+export function setLayer(map, kind) {
+  map._fsLayers.forEach(l => l.remove());
+  // USGSImageryOnly has tiles to zoom 16; USGSImageryTopo (roads & names) only to zoom 15.
+  const base = L.tileLayer((kind === 'topo' ? TOPO : BASE) + '{z}/{y}/{x}', { maxNativeZoom: kind === 'topo' ? 15 : 16, maxZoom: 21, attribution: ATTR });
+  map._fsLayers = [base.addTo(map)];
+  if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21 }).addTo(map));
+  // Past the roads layer's last zoom, sharp NAIP takes over so close-up imagery stays clear.
+  if (kind === 'topo') map._fsLayers.push(new NaipLayer('', { minZoom: 16, maxNativeZoom: 18, maxZoom: 21 }).addTo(map));
+  map._fsKind = kind;
+}
+
+/* ---------- shapes ---------- */
+export const toLL = polys => polys.map(p => p.map(r => r.map(c => [c[1], c[0]])));
+export function bboxOf(polys, pad = 0) {
+  let w = 180, s = 90, e = -180, n = -90;
+  polys.flat(2).forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); });
+  const px = pad / (111320 * Math.cos((s + n) / 2 * Math.PI / 180)), py = pad / 110540;
+  return [w - px, s - py, e + px, n + py];
+}
+export const dist = (a, b) => { const k = 111320 * Math.cos(a[1] * Math.PI / 180); return Math.hypot((a[0] - b[0]) * k, (a[1] - b[1]) * 110540); };
+export function spotIcon(n, color = '#e6bf45', text = '#1b1a0c') {
+  return L.divIcon({ className: '', html: `<div class="spot" style="background:${color};color:${text}">${String(n).replace(/[^\w]/g, '')}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] });
+}
+
+/* ---------- GPS ---------- */
+export const gps = {
+  pos: null, err: null, id: null, subs: new Set(),
+  start() {
+    if (this.id != null) return true;
+    if (!navigator.geolocation) return false;
+    this.id = navigator.geolocation.watchPosition(
+      p => { this.err = null; this.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: p.timestamp }; this.subs.forEach(f => f(this.pos)); },
+      e => { this.err = e; this.subs.forEach(f => f(null, e)); },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    return true;
+  },
+  stop() { if (this.id != null) navigator.geolocation.clearWatch(this.id); this.id = null; this.pos = null; this.subs.forEach(f => f(null)); },
+  on(f) { this.subs.add(f); return () => this.subs.delete(f); },
+  once() {
+    return new Promise((ok, no) => {
+      if (this.pos && Date.now() - this.pos.t < 10000) return ok(this.pos);
+      if (!navigator.geolocation) return no(new Error('This device has no GPS access'));
+      navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, t: p.timestamp }), no, { enableHighAccuracy: true, timeout: 30000, maximumAge: 0 });
+    });
+  }
+};
+export const gpsError = e => e?.code === 1 ? 'Location is blocked. On the iPad: Settings → Privacy & Security → Location Services → Safari Websites → While Using.' : e?.code === 3 ? 'Still waiting for a GPS fix — try again in the open.' : 'Could not get your location.';
+export function gpsLayer(map) {
+  const dot = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="gps-dot"></div>', iconSize: [18, 18] }), interactive: false, zIndexOffset: 1000 });
+  const circ = L.circle([0, 0], { radius: 1, color: '#1f6fd6', weight: 1, fillOpacity: .12, interactive: false });
+  let shown = false;
+  const upd = p => {
+    if (!p) { if (shown && gps.id == null) { dot.remove(); circ.remove(); shown = false; } return; }
+    dot.setLatLng([p.lat, p.lng]); circ.setLatLng([p.lat, p.lng]).setRadius(Math.min(p.acc, 500));
+    if (!shown) { dot.addTo(map); circ.addTo(map); shown = true; }
+  };
+  const off = gps.on(upd); if (gps.pos) upd(gps.pos);
+  return () => { off(); dot.remove(); circ.remove(); };
+}
+let lock = null;
+export async function keepAwake(on) {
+  try { if (on && !lock) { lock = await navigator.wakeLock?.request('screen'); } else if (!on && lock) { await lock.release(); lock = null; } } catch {}
+}
+
+/* ---------- boundary drawing / driving ---------- */
+export function drawTool(map, { ring = [], onChange } = {}) {
+  let pts = ring.slice(), rec = false, offGps = null, markers = [];
+  const grp = L.layerGroup().addTo(map);
+  const line = L.polygon([], { color: '#e6bf45', weight: 4, fillOpacity: .18, interactive: false }).addTo(grp);
+  const icon = L.divIcon({ className: '', html: '<div class="vtx"></div>', iconSize: [22, 22] });
+  const ll = () => pts.map(p => [p[1], p[0]]);
+  function redraw() {
+    line.setLatLngs(ll());
+    markers.forEach(m => m.remove()); markers = [];
+    if (!rec && pts.length <= 300) markers = pts.map((p, i) => {
+      const m = L.marker([p[1], p[0]], { icon, draggable: true }).addTo(grp);
+      m.on('drag', e => { const q = e.target.getLatLng(); pts[i] = [q.lng, q.lat]; line.setLatLngs(ll()); });
+      m.on('dragend', () => onChange?.(pts));
+      return m;
+    });
+    onChange?.(pts);
+  }
+  const click = e => { if (!rec) { pts.push([e.latlng.lng, e.latlng.lat]); redraw(); } };
+  map.on('click', click);
+  redraw();
+  return {
+    get pts() { return pts; }, get recording() { return rec; },
+    undo() { pts.pop(); redraw(); },
+    clear() { pts = []; redraw(); },
+    addPoint(q) { pts.push(q); redraw(); },
+    startRec() {
+      rec = true; redraw(); keepAwake(true);
+      offGps = gps.on(p => {
+        if (!p || p.acc > 25) return;
+        const q = [p.lng, p.lat], last = pts.at(-1);
+        if (!last || dist(last, q) >= 3) { pts.push(q); line.setLatLngs(ll()); onChange?.(pts); }
+      });
+    },
+    stopRec() {
+      rec = false; offGps?.(); offGps = null; keepAwake(false);
+      if (pts.length > 3) { const c = window.Geo.clean([[[...pts, pts[0]]]]); if (c[0]?.[0]) pts = c[0][0].slice(0, -1); }
+      redraw();
+    },
+    polys() { return pts.length >= 3 ? window.Geo.clean([[[...pts, pts[0]]]]) : []; },
+    destroy() { map.off('click', click); offGps?.(); keepAwake(false); grp.remove(); }
+  };
+}
+
+/* ---------- offline imagery ---------- */
+export function tilesIn(b, z) {
+  const n = 2 ** z, tx = lng => Math.floor((lng + 180) / 360 * n),
+    ty = lat => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n); };
+  const out = [];
+  for (let x = tx(b[0]); x <= tx(b[2]); x++) for (let y = ty(b[3]); y <= ty(b[1]); y++) out.push([z, x, y]);
+  return out;
+}
+export function planTiles(bboxes, naip = true) {
+  const set = new Set();
+  for (const b of bboxes) {
+    for (let z = 11; z <= 16; z++) tilesIn(b, z).forEach(t => set.add(baseUrl(...t)));
+    if (naip) for (const z of [17]) tilesIn(b, z).forEach(t => set.add(naipUrl(...t)));
+  }
+  return [...set];
+}
+export async function prefetch(urls, onProg, signal) {
+  if (!('caches' in window)) throw new Error('Offline storage is not available in this browser');
+  try { await navigator.storage?.persist?.(); } catch {}
+  const c = await caches.open(TILE_CACHE), q = urls.slice();
+  let done = 0, fail = 0;
+  async function worker() {
+    while (q.length && !signal?.aborted) {
+      const u = q.shift();
+      try {
+        if (!(await c.match(u))) {
+          let r; try { r = await fetch(u, { mode: 'cors' }); } catch { r = await fetch(u, { mode: 'no-cors' }); }
+          if (r.ok || r.type === 'opaque') await c.put(u, r); else fail++;
+        }
+      } catch { fail++; }
+      onProg(++done, fail);
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, worker));
+  return { done, fail };
+}
+export async function cacheInfo() {
+  let tiles = 0, used = 0, quota = 0;
+  try { tiles = (await (await caches.open(TILE_CACHE)).keys()).length; } catch {}
+  try { const e = await navigator.storage.estimate(); used = e.usage || 0; quota = e.quota || 0; } catch {}
+  return { tiles, used, quota };
+}
+export const clearTiles = () => caches.delete(TILE_CACHE);
