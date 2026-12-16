@@ -76,6 +76,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--mute);margin-bott
 .obs .chk{display:flex;align-items:center;gap:6px;min-height:44px;font-size:14px;white-space:nowrap}
 .obs .note{grid-column:1/-1}
 @media(max-width:760px){.obs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.obs .issue{grid-column:1/-1}}
+.nbr{display:grid;grid-template-columns:70px minmax(0,1fr) minmax(0,1.6fr) auto;gap:8px;align-items:center;padding:8px 0;border-top:1px dashed var(--line)}
+.nbr .chk{display:flex;align-items:center;gap:6px;min-height:44px;font-size:14px;white-space:nowrap;margin:0;color:inherit}
+@media(max-width:600px){.nbr{grid-template-columns:60px minmax(0,1fr) auto}.nbr .n-note{grid-column:2/-1}}
 .thumbs{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .thumbs figure{margin:0;position:relative}
 .thumbs img{width:110px;height:110px;object-fit:cover;border-radius:8px;display:block;background:var(--line)}
@@ -101,6 +104,21 @@ label{display:block;font-size:14px;font-weight:600;color:var(--mute);margin-bott
 .how b{display:block;font-family:"Barlow Condensed",sans-serif;font-size:20px;color:var(--g2)}
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:8px;font-weight:600;z-index:3000;display:none;max-width:90vw}
 .busy{opacity:.6;pointer-events:none}
+.print-only{display:none}
+/* Printing a report: only the report itself, on white, with the drawn map instead of the live one. */
+@media print{
+  header,nav,.toast,.no-print,main>.row,main>.sec,main>.banner,.leaflet-control-container{display:none!important}
+  body{background:#fff;color:#000}
+  main{padding:0;max-width:none}
+  .rep{border:0;padding:0;max-width:none}
+  .print-only{display:block}
+  .print-only .map{max-width:520px}
+  .rep h3{break-after:avoid}
+  .rep table,.rep .photos img,.print-only{break-inside:avoid}
+  .rep .photos{grid-template-columns:repeat(3,1fr)}
+  a{color:#000;text-decoration:none}
+  @page{margin:14mm}
+}
 select.season{width:auto;min-width:0}
 [hidden]{display:none!important}
 .auth{max-width:420px;margin:40px auto}
@@ -141,6 +159,7 @@ select.season{width:auto;min-width:0}
     <nav>
       <button data-act="map" id="n-map">Map</button>
       <button data-act="home" id="n-home">Fields</button>
+      <button data-act="reports" id="n-reports">Reports</button>
       <button data-act="growers" id="n-growers" data-staff>Growers</button>
       <button data-act="journal" id="n-journal" data-staff>Journal</button>
       <button data-act="follow" id="n-follow" data-staff>Follow-ups</button>
@@ -152,7 +171,7 @@ select.season{width:auto;min-width:0}
 <main id="app"><p class="muted">Loading HoverView…</p></main>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="geo.js?v=2026-12-16h"></script>
-<script type="module" src="app.js?v=2026-12-16h"></script>
+<script src="geo.js?v=2026-12-16k"></script>
+<script type="module" src="app.js?v=2026-12-16k"></script>
 </body>
 </html>

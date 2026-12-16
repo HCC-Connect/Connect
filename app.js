@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16h'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16k'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -30,6 +30,9 @@ const CROPS = {
   other: { label: 'Other', stages: [], Insect: [], Disease: [] }
 };
 const CATS = ['Insect', 'Disease', 'Weed', 'Nutrient', 'Other'];
+// Crops and land around a field, by direction, for spray planning with the wind.
+const DIRS = [['N', 'North'], ['E', 'East'], ['S', 'South'], ['W', 'West']];
+const AROUND = ['Sugar beet', 'Sunflower', 'Soybean', 'Corn', 'Wheat', 'Barley', 'Canola', 'Dry beans', 'Potatoes', 'Alfalfa / hay', 'Pasture / grass', 'CRP', 'Fallow', 'Shelterbelt / trees', 'Farmstead / houses', 'Garden / orchard', 'Water / wetland', 'Road / ditch', 'Organic field'];
 const SEV = ['None', 'Low', 'Moderate', 'High'];
 const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
 const ACOL = { none: '#2d6a3a', monitor: '#c98a00', treat: '#b3261e', new: '#d9d4c3' };
@@ -134,13 +137,13 @@ function render() {
 }
 function draw() {
   teardown();
-  ['map', 'home', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
+  ['map', 'home', 'reports', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st);
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm } : { map: mapView, home, field, report, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm } : { reports: reportsView, map: mapView, home, field, report, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   after();
@@ -456,6 +459,7 @@ function visitForm() {
     const old = view.vid ? visits.get(view.vid) : null;
     draft = old ? JSON.parse(JSON.stringify(old)) : { id: uid(), fieldId: view.id || nearestField() || filter.lastField || [...fields.keys()][0], date: today(), obs: [{ cat: 'Insect', sev: 'None' }], photos: [], pins: [], action: 'none' };
     draft.pins = draft.pins || []; draft.photos = draft.photos || [];
+    if (!draft.nbrs) { const prev = fieldVisits(draft.fieldId, yearOf(draft.date)).find(v => v.id !== draft.id && Object.values(v.nbrs || {}).some(x => x.crop)); draft.nbrs = prev ? Object.fromEntries(Object.entries(prev.nbrs).map(([k, x]) => [k, { crop: x.crop || '' }])) : {}; }
   }
   const d = draft, f = fields.get(d.fieldId) || {}, crop = cropOf(f, yearOf(d.date)) || 'other', st = (CROPS[crop] || CROPS.other).stages;
   after = bindVisit;
@@ -474,6 +478,12 @@ function visitForm() {
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
     <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
     <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
+  <div class="sec"><h2>Surrounding fields</h2><p class="small muted" style="margin:0 0 8px">What's next to this field on each side, for spray planning with the wind. Crops carry over from your last visit this season. Comments stay internal (left off grower and printed reports); tick Journal to also save one to this field's journal.</p>
+    <datalist id="aroundList">${AROUND.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    ${DIRS.map(([k, l]) => { const x = d.nbrs?.[k] || {}; return `<div class="nbr" data-dir="${k}"><b style="align-self:center">${l}</b>
+      <input class="n-crop" list="aroundList" value="${esc(x.crop || '')}" placeholder="Crop or land use" aria-label="${l} crop">
+      <input class="n-note" value="${esc(x.note || '')}" placeholder="Comment, e.g. Cercospora heavy" aria-label="${l} comment">
+      <label class="chk"><input type="checkbox" class="n-j" ${x.j ? 'checked' : ''}> Journal</label></div>`; }).join('')}</div>
   <div class="sec"><h2>Photos</h2>${fileBtn('v_photo', '📷 Add photos')}<span id="upmsg" class="small muted"></span>
     <div class="thumbs" id="thumbs">${d.photos.map(thumb).join('')}</div></div>
   <div class="sec"><h2>Recommendation</h2><div class="grid" style="margin-bottom:10px">
@@ -510,6 +520,7 @@ function readVisit() {
   Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: g('v_scout'), stand: g('v_stand'), cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), rec: g('v_rec'), notes: g('v_notes') });
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
+  const nb = {}; document.querySelectorAll('[data-dir]').forEach(r => { const c = r.querySelector('.n-crop').value.trim(), n = r.querySelector('.n-note').value.trim(), j = r.querySelector('.n-j').checked; if (c || n) nb[r.dataset.dir] = { crop: c, note: n, j }; }); if (document.querySelector('[data-dir]')) draft.nbrs = nb;
 }
 let vmap = null, pinLayer = null;
 function bindVisit() {
@@ -584,7 +595,12 @@ function saveVisit() {
     const n = { ...(jn || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, text: jt, watch: jw, date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() };
     put('notes', n); draft.journalNoteId = n.id;
   } else if (jn) { del('notes', jn.id); delete draft.journalNoteId; }
-  const v = draft; put('visits', v); toast(jt ? 'Visit saved · note added to the field journal' : 'Visit saved'); go({ name: 'report', id: v.id });
+  // Ticked neighbor comments go to the field journal as one note linked to this visit.
+  const nj = DIRS.filter(([k]) => draft.nbrs?.[k]?.j && draft.nbrs[k].note).map(([k, l]) => `${l}${draft.nbrs[k].crop ? ' (' + draft.nbrs[k].crop + ')' : ''}: ${draft.nbrs[k].note}`);
+  const old = draft.nbrNoteId ? notes.get(draft.nbrNoteId) : null;
+  if (nj.length) { const n = { ...(old || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, title: 'Neighboring fields', text: 'Neighboring fields — ' + nj.join('; '), date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() }; put('notes', n); draft.nbrNoteId = n.id; }
+  else if (old) { del('notes', old.id); delete draft.nbrNoteId; }
+  const v = draft; put('visits', v); toast(jt || nj.length ? 'Visit saved · note added to the field journal' : 'Visit saved'); go({ name: 'report', id: v.id });
 }
 
 /* ---------- Report ---------- */
@@ -598,8 +614,10 @@ function reportBody(v, img = id => '', liveMap = false) {
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
-  ${pins.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Trouble spots</h3>${liveMap ? '<div id="rmap" class="lmap"></div>' : svg?.html || ''}
+  ${pins.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Trouble spots</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${Geo.svg(geomOf(f), pins)?.html || ''}</div>` : svg?.html || ''}
   <table style="margin-top:8px"><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
+  ${DIRS.some(([k]) => v.nbrs?.[k]?.crop || (liveMap && staff() && v.nbrs?.[k]?.note)) ? `<h3 style="font-size:22px;margin:18px 0 6px">Surrounding fields</h3>
+  <table><thead><tr><th>Side</th><th>Crop / land use</th>${liveMap && staff() && DIRS.some(([k]) => v.nbrs?.[k]?.note) ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${DIRS.filter(([k]) => v.nbrs?.[k]?.crop || (liveMap && staff() && v.nbrs?.[k]?.note)).map(([k, l]) => `<tr><td>${l}</td><td>${esc(v.nbrs[k].crop || '—')}</td>${liveMap && staff() && DIRS.some(([q]) => v.nbrs?.[q]?.note) ? `<td class="no-print">${esc(v.nbrs[k].note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3><p style="white-space:pre-wrap;margin:0">${esc(v.rec || 'Continue regular scouting.')}</p>
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
@@ -613,9 +631,9 @@ function report() {
     v.pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n) }).bindTooltip(esc(p.label || 'Spot ' + p.n)).addTo(m));
     m.fitBounds(b, { padding: [24, 24], maxZoom: 18 });
   };
-  if (!staff()) return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span><button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button></div><div class="rep">${reportBody(v, undefined, true)}</div>`;
-  return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span>
-    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="repToJournal" data-id="${esc(v.id)}">Add to journal</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
+  if (!staff()) return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span><button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button></div><div class="rep">${reportBody(v, undefined, true)}</div>`;
+  return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><button class="btn" data-act="reports">All reports</button><span style="flex:1"></span>
+    <button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button><button class="btn" data-act="repToJournal" data-id="${esc(v.id)}">Add to journal</button><button class="btn" data-act="editVisit" data-id="${esc(v.id)}">Edit</button></div>
   <div class="rep">${reportBody(v, undefined, true)}</div>
   ${v.notes ? `<div class="sec" style="margin-top:14px;max-width:900px"><h2 style="font-size:20px">Internal notes</h2><p style="margin:0;white-space:pre-wrap">${esc(v.notes)}</p></div>` : ''}
   <div class="row" style="margin-top:14px">${v.followUp && !v.followDone ? `<button class="btn" data-act="done" data-id="${esc(v.id)}">Mark follow-up done</button>` : ''}<button class="btn warn" data-act="delVisit" data-id="${esc(v.id)}">${armed === 'v' + v.id ? 'Tap again to delete' : 'Delete visit'}</button></div>`;
@@ -626,6 +644,7 @@ function reportText(v) {
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
   if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
+  const sc = DIRS.filter(([k]) => v.nbrs?.[k]?.crop).map(([k, l]) => `${l}: ${v.nbrs[k].crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
   L2.push('', 'Recommendation:', v.rec || 'Continue regular scouting.');
   if (v.followUp) L2.push('', `Next check: ${fmt(v.followUp)}`);
   if (v.scout) L2.push('', `— ${v.scout}`);
@@ -646,6 +665,29 @@ async function shareReport(id) {
 }
 
 /* ---------- Follow-ups ---------- */
+/* ---------- Reports: every scouting report in one list ---------- */
+const rf = { q: '', grower: '', status: '', year: '' };
+function reportsView() {
+  const yr = rf.year || season, S = staff();
+  const yrs = [...new Set([...visits.values()].map(v => yearOf(v.date)).concat([season]))].sort().reverse();
+  const gs = [...new Set([...visits.values()].map(v => fields.get(v.fieldId)?.grower).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const txt = v => { const f = fields.get(v.fieldId) || {}; return [f.name, f.grower, f.farm, v.stage, v.scout, v.rec, ...(v.obs || []).map(o => o.issue + ' ' + (o.note || ''))].join(' ').toLowerCase(); };
+  const list = [...visits.values()].filter(v => (yr === 'all' || yearOf(v.date) === yr) && (!rf.grower || fields.get(v.fieldId)?.grower === rf.grower) && (!rf.status || (v.action || 'none') === rf.status) && (!rf.q || txt(v).includes(rf.q.toLowerCase())))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || '').localeCompare(a.updated || ''));
+  let month = '';
+  const rows = list.map(v => { const f = fields.get(v.fieldId) || {}, m = (v.date || '').slice(0, 7), head = m !== month ? (month = m, `<h3 style="font-size:20px;margin:14px 0 6px">${new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h3>`) : '';
+    const iss = (v.obs || []).filter(o => o.issue).map(o => `${o.issue} (${o.sev}${o.thr ? ', at threshold' : ''})`);
+    return `${head}<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(f.name || '(deleted field)')} <span class="small muted" style="font-weight:500">· ${fmt(v.date)}${v.stage ? ' · ' + esc(v.stage) : ''}</span></h3>
+      <div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${v.scout && S ? ' · ' + esc(v.scout) : ''}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'}` : ''}</div>
+      <div class="small">${esc(iss.join(' · ')) || '<span class="muted">No issues recorded</span>'}</div>
+      ${v.rec ? `<div class="small muted">${esc(v.rec.slice(0, 160))}${v.rec.length > 160 ? '…' : ''}</div>` : ''}</div>${pill(v.action || 'none')}</button>`; }).join('');
+  return `<div class="title"><h2>${S ? 'Scouting reports' : 'Your reports'}</h2><p class="muted" style="margin:0">${list.length} report${list.length === 1 ? '' : 's'}</p></div>
+  <div class="row" style="margin-bottom:10px"><input id="rq" type="search" placeholder="Search field, issue, recommendation…" value="${esc(rf.q)}" style="flex:2 1 220px" aria-label="Search reports">
+    <select id="ry" style="flex:0 1 auto;width:auto" aria-label="Season"><option value="all" ${yr === 'all' ? 'selected' : ''}>All seasons</option>${yrs.map(y => `<option value="${y}" ${y === yr ? 'selected' : ''}>${y} season</option>`).join('')}</select>
+    ${S ? `<select id="rg" style="flex:1 1 160px;width:auto" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === rf.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
+    <select id="rs" style="flex:0 1 auto;width:auto" aria-label="Status"><option value="">Any status</option>${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === rf.status ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div>
+  <div class="list">${rows || `<div class="empty"><h2>No reports${rf.q || rf.grower || rf.status ? ' match' : ' yet'}</h2><p class="muted">${S ? 'Scouting visits show up here as soon as they are saved.' : 'Reports appear here as Hoversten Crop Consulting shares them.'}</p></div>`}</div>`;
+}
 function follow() {
   const t = today(), vs = [...visits.values()].filter(v => v.followUp && !v.followDone).sort((a, b) => a.followUp.localeCompare(b.followUp));
   return `<div class="title"><h2>Follow-ups</h2><p class="muted" style="margin:0">${vs.filter(v => v.followUp <= t).length} due or overdue</p></div>
@@ -699,10 +741,10 @@ async function importBackup(file) {
 }
 async function csv() {
   const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Date', 'Grower', 'Farm', 'Field', 'Legal', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Recommendation']];
+  const rows = [['Date', 'Grower', 'Farm', 'Field', 'Legal', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Surrounding', 'Recommendation']];
   [...visits.values()].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(v => {
     const f = fields.get(v.fieldId) || {}, base = [v.date, f.grower, f.farm, f.name, legalFull(f), cropLabel(cropOf(f, yearOf(v.date))), f.acres, v.stage, v.scout, v.stand];
-    const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), v.rec];
+    const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), DIRS.filter(([k]) => v.nbrs?.[k]?.crop).map(([k]) => `${k}: ${v.nbrs[k].crop}`).join('; '), v.rec];
     ((v.obs || []).length ? v.obs : [{}]).forEach(o => rows.push([...base, o.cat, o.issue, o.sev, o.meas, o.thr ? 'Yes' : '', o.note, ...tail]));
   });
   await shareFile(`Scouting visits ${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
@@ -983,7 +1025,8 @@ const acts = {
   shareRep: id => shareReport(id),
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
-  journal: () => go({ name: 'journal' }),
+  printRep: async () => { await Promise.all([...document.querySelectorAll('.rep img[data-photo]')].map(async i => { if (!i.src) { const d = await photoData(i.dataset.photo); if (d) i.src = d; } })); window.print(); },
+  journal: () => go({ name: 'journal' }), reports: () => go({ name: 'reports' }),
   obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
     const el = document.getElementById('v_journal'); if (el) { el.value = (el.value ? el.value + '\n' : '') + t; el.focus(); } },
   repToJournal: id => { const v = visits.get(id); if (!v) return;
@@ -1015,12 +1058,13 @@ document.addEventListener('submit', e => {
     render(); toast(`${em} added — they can now create an account with that email${role === 'grower' ? ' and sign in to HCC Connect' : ''}`);
   }
 });
-app.addEventListener('input', e => { if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+app.addEventListener('input', e => { if (e.target.id === 'rq') { rf.q = e.target.value; render(); const q = document.getElementById('rq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 app.addEventListener('change', async e => {
   const id = e.target.id;
   if (id === 'fg') { filter.grower = e.target.value; render(); }
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
+  if (id === 'ry') { rf.year = e.target.value; render(); } if (id === 'rg') { rf.grower = e.target.value; render(); } if (id === 'rs') { rf.status = e.target.value; render(); }
   if (id === 'n_grower') { const g = growerRecs.get(e.target.value); const dl = document.getElementById('nfarms'); if (dl) dl.innerHTML = (g?.farms || []).map(x => `<option value="${esc(x)}">`).join(''); }
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
   if (id === 'm_role') { const g = document.getElementById('m_gid'); if (g && g.tagName === 'SELECT') g.hidden = e.target.value !== 'grower'; }
