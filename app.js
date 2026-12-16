@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16e'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-16g'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -55,8 +55,8 @@ fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Pro
 
 /* ---------- state ---------- */
 let store = null, user = null, denied = false;
-const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), photoCache = new Map();
-const MAPS = { fields, visits, members, growers: growerRecs };
+const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map();
+const MAPS = { fields, visits, members, growers: growerRecs, notes };
 const loaded = { fields: false, visits: false, growers: false }, fromServer = {}, pendingCols = new Set();
 /* ---------- who is signed in: owner, scout or grower ---------- */
 let me = { role: 'owner' };
@@ -134,13 +134,13 @@ function render() {
 }
 function draw() {
   teardown();
-  ['map', 'home', 'growers', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name))));
+  ['map', 'home', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st);
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm } : { map: mapView, home, field, report, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm } : { map: mapView, home, field, report, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   after();
@@ -269,6 +269,7 @@ function drawPanel() {
     const f = fields.get(P.field), l = lastVisit(f.id), c = locOf(f);
     el.innerHTML = `<div class="panel"><div class="row" style="justify-content:space-between"><div><h3>${esc(f.name)}</h3><div class="small muted">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${esc(cropLabel(cropOf(f)) || 'No crop set for ' + season)}${f.acres ? ` · ${esc(f.acres)} ac` : ''}</div></div>${staff() ? pill(statusOf(f.id)) : ''}</div>
       ${legalShort(f) ? `<p class="small muted" style="margin:4px 0 0">${esc(legalShort(f))}</p>` : ''}
+      ${staff() && watchOuts(f.id).length ? `<p class="small" style="margin:6px 0 0;color:var(--red)"><b>⚠ Watch-out:</b> ${esc(watchOuts(f.id)[0].text.slice(0, 120))}${watchOuts(f.id).length > 1 ? ` (+${watchOuts(f.id).length - 1} more)` : ''}</p>` : ''}
       <p class="small" style="margin:6px 0 10px">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ' at ' + esc(l.stage) : ''}${(l.obs || []).filter(o => o.issue && o.sev !== 'None').length ? ' — ' + esc(l.obs.filter(o => o.issue && o.sev !== 'None').map(o => o.issue).slice(0, 3).join(', ')) : ''}` : 'Not scouted yet'}</p>
       <div class="row">${staff() ? `<button class="btn sm go" data-act="newVisit" data-id="${esc(f.id)}">+ Visit</button>` : ''}<button class="btn sm" data-act="field" data-id="${esc(f.id)}">Open field</button>${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}</div></div>`;
     return;
@@ -380,6 +381,7 @@ function field() {
     ${pending ? chooser() : ''}
     ${polys.length || c ? '<div id="fmap" class="lmap"></div>' : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
   </div>
+  ${S ? fieldJournal(f) : ''}
   <h2 style="font-size:26px;margin:20px 0 10px">${S ? `${season} season · ${vs.length} visit${vs.length === 1 ? '' : 's'}` : `${season} reports`}</h2>
   <div class="list">${vs.map(v => `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${fmt(v.date)}${v.stage ? ` · ${esc(v.stage)}` : ''}</h3>
     <div class="small">${(v.obs || []).filter(o => o.issue).map(o => `${esc(o.issue)} (${esc(o.sev)}${o.thr ? ', at threshold' : ''})`).join(' · ') || '<span class="muted">No issues recorded</span>'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'}` : ''}</div>
@@ -458,7 +460,8 @@ function visitForm() {
   const d = draft, f = fields.get(d.fieldId) || {}, crop = cropOf(f, yearOf(d.date)) || 'other', st = (CROPS[crop] || CROPS.other).stages;
   after = bindVisit;
   const opts = [...fields.values()].filter(x => isCurrent(x) || x.id === d.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
-  return `<div class="title"><h2>${view.vid ? 'Edit visit' : 'Scouting visit'}</h2></div><form id="vform">
+  const wo = watchOuts(d.fieldId);
+  return `<div class="title"><h2>${view.vid ? 'Edit visit' : 'Scouting visit'}</h2></div>${wo.length ? `<div class="banner" style="border-color:var(--red)"><b>Watch-outs for ${esc(f.name || 'this field')}:</b><ul style="margin:6px 0 0;padding-left:20px">${wo.map(n => `<li>${esc(n.text)}</li>`).join('')}</ul></div>` : ''}<form id="vform">
   <div class="sec"><div class="grid">
     <div><label for="v_field">Field</label><select id="v_field">${opts.map(x => `<option value="${esc(x.id)}" ${x.id === d.fieldId ? 'selected' : ''}>${esc(x.name)}${x.grower ? ' — ' + esc(x.grower) : ''}</option>`).join('')}</select></div>
     <div><label for="v_date">Date</label><input id="v_date" type="date" value="${esc(d.date)}"></div>
@@ -672,6 +675,7 @@ async function importBackup(file) {
     if (!Array.isArray(j.fields) || !Array.isArray(j.visits)) throw new Error('That is not a Field scout backup');
     const ph = Object.entries(j.photos || {});
     (j.growers || []).forEach(g => put('growers', g));
+    (j.notes || []).forEach(n => put('notes', n));
     j.fields.forEach(f => put('fields', f));
     for (const [i, [id, data]] of ph.entries()) {
       busy = `Importing photos ${i + 1} of ${ph.length}…`; const el = document.querySelector('label[for=impfile]'); if (el) el.textContent = busy;
@@ -695,7 +699,7 @@ async function csv() {
 async function backup() {
   toast('Preparing backup…'); const photos = {};
   for (const id of new Set([...visits.values()].flatMap(v => v.photos || []))) { const d = await photoData(id); if (d) photos[id] = d; }
-  await shareFile(`Field scout backup ${today()}.json`, JSON.stringify({ app: 'field-scout', version: 1, exported: new Date().toISOString(), growers: [...growerRecs.values()], fields: [...fields.values()], visits: [...visits.values()], photos }), 'application/json');
+  await shareFile(`Field scout backup ${today()}.json`, JSON.stringify({ app: 'field-scout', version: 1, exported: new Date().toISOString(), growers: [...growerRecs.values()], notes: [...notes.values()], fields: [...fields.values()], visits: [...visits.values()], photos }), 'application/json');
 }
 
 /* ---------- Sample data ---------- */
@@ -712,6 +716,112 @@ function sample() {
   toast('Sample fields added near Wahpeton — delete them when you’re done'); go({ name: 'map' });
 }
 
+
+
+/* ---------- Journal: field, farm, variety and general notes (staff only) ---------- */
+const NOTE_KINDS = { field: 'Field journal', farm: 'Farm notes', variety: 'Variety notes', general: 'General notes' };
+const noteList = pred => [...notes.values()].filter(pred).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || '').localeCompare(a.updated || ''));
+const watchOuts = fid => noteList(n => n.kind === 'field' && n.fieldId === fid && n.watch);
+const varietyKey = (crop, v) => `${crop || ''}|${(v || '').trim().toLowerCase()}`;
+function noteContext(n) {
+  if (n.kind === 'field') { const f = fields.get(n.fieldId); return f ? `${f.name}${f.grower ? ' · ' + f.grower : ''}` : '(deleted field)'; }
+  if (n.kind === 'farm') { const g = growerRecs.get(n.growerId); return `${g?.name || '(deleted grower)'} · ${n.farm || 'Whole operation'}`; }
+  if (n.kind === 'variety') return `${cropLabel(n.crop) || 'Crop'} · ${n.variety || ''}${n.rating ? ' · ' + '★'.repeat(n.rating) + '☆'.repeat(5 - n.rating) : ''}`;
+  return n.title || 'General';
+}
+function noteCard(n, showCtx = true) {
+  const long = (n.text || '').length > 420;
+  return `<div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:start">
+    <div>${showCtx ? `<div class="small muted">${esc(NOTE_KINDS[n.kind] || '')} · ${esc(noteContext(n))}</div>` : ''}
+      ${n.title && n.kind !== 'general' ? `<b>${esc(n.title)}</b>` : n.kind === 'general' && showCtx ? '' : n.title ? `<b>${esc(n.title)}</b>` : ''}
+      <div style="white-space:pre-wrap;margin-top:2px">${n.watch ? '<b style="color:var(--red)">⚠ Watch-out · </b>' : ''}${esc(long ? n.text.slice(0, 420) + '…' : n.text)}</div>
+      <div class="small muted" style="margin-top:4px">${fmt(n.date)}${n.season ? ' · ' + esc(n.season) + ' season' : ''}${n.by ? ' · ' + esc(n.by) : ''}${(n.tags || []).length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</div></div>
+    <button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button></div>`;
+}
+function fieldJournal(f) {
+  const all = noteList(n => n.kind === 'field' && n.fieldId === f.id), wo = all.filter(n => n.watch), rest = all.filter(n => !n.watch);
+  const vars = Object.entries(f.years || {}).filter(([, v]) => v?.variety).map(([y, v]) => `${y}: ${cropLabel(v.crop)} ${v.variety}`);
+  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Field journal</h2><button class="btn sm go" data-act="newNote" data-id="field:${esc(f.id)}">+ Add note</button></div>
+    <p class="small muted" style="margin:0 0 8px">Long-term notes on this field across every season. Mark a note as a watch-out to keep it at the top and see it when you scout here.</p>
+    <div class="list">${[...wo, ...rest].map(n => noteCard(n, false)).join('') || '<p class="small muted" style="margin:0">No notes yet.</p>'}</div>
+    ${vars.length ? `<p class="small" style="margin:10px 0 0"><b>Varieties grown here:</b> ${esc(vars.join(' · '))}</p>` : ''}</div>`;
+}
+function farmNotesSec(g) {
+  const ns = noteList(n => n.kind === 'farm' && n.growerId === g.id), farms = ['', ...(g.farms || [])];
+  const groups = farms.map(fm => [fm, ns.filter(n => (n.farm || '') === fm)]).filter(([, l]) => l.length);
+  return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Farm notes</h2><button class="btn sm go" data-act="newNote" data-id="farm:${esc(g.id)}">+ Add farm note</button></div>
+    <p class="small muted" style="margin:0 0 8px">Setup, monitor and equipment info, and practices specific to ${esc(g.name)}'s farms.</p>
+    ${groups.map(([fm, l]) => `<h3 style="font-size:20px;margin:10px 0 6px">${esc(fm || 'Whole operation')}</h3><div class="list">${l.map(n => noteCard(n, false)).join('')}</div>`).join('') || '<p class="small muted" style="margin:0">No farm notes yet.</p>'}</div>`;
+}
+// Everything known about each variety: notes from every farm and season, plus the fields that grew it.
+function varietySummary() {
+  const V = new Map();
+  const get = (crop, name) => { const k = varietyKey(crop, name); if (!V.has(k)) V.set(k, { crop, name: name.trim(), notes: [], grown: [] }); return V.get(k); };
+  fields.forEach(f => Object.entries(f.years || {}).forEach(([y, v]) => { if (v?.variety) get(v.crop, v.variety).grown.push({ y, f }); }));
+  notes.forEach(n => { if (n.kind === 'variety' && n.variety) get(n.crop, n.variety).notes.push(n); });
+  return [...V.values()].filter(v => !jq || [v.name, cropLabel(v.crop), ...v.notes.map(n => n.text)].join(' ').toLowerCase().includes(jq.toLowerCase()))
+    .sort((a, b) => (cropLabel(a.crop) + a.name).localeCompare(cropLabel(b.crop) + b.name));
+}
+let jtab = 'all', jq = '';
+function journalView() {
+  const tabs = [['all', 'All'], ['watch', 'Watch-outs'], ['field', 'Fields'], ['farm', 'Farms'], ['variety', 'Varieties'], ['general', 'General']];
+  const match = n => !jq || [n.text, n.title, noteContext(n), ...(n.tags || [])].join(' ').toLowerCase().includes(jq.toLowerCase());
+  let body;
+  if (jtab === 'variety') {
+    const vs = varietySummary();
+    body = vs.map(v => { const rated = v.notes.filter(n => n.rating), avg = rated.length ? rated.reduce((t, n) => t + n.rating, 0) / rated.length : 0;
+      const yrs = [...new Set(v.grown.map(g => g.y))].sort().reverse();
+      return `<div class="sec" style="margin-bottom:10px"><div class="row" style="justify-content:space-between"><div><h3 style="font-size:22px">${esc(v.name)}</h3><div class="small muted">${esc(cropLabel(v.crop) || 'Crop not set')}${avg ? ` · ${avg.toFixed(1)} ★ from ${rated.length} rating${rated.length === 1 ? '' : 's'}` : ''}</div></div>
+        <button class="btn sm" data-act="newNote" data-id="variety:${esc(v.crop || '')}:${esc(v.name)}">+ Note</button></div>
+        ${yrs.length ? `<p class="small" style="margin:8px 0"><b>Grown:</b> ${yrs.map(y => `${y} — ${v.grown.filter(g => g.y === y).map(g => esc(g.f.name) + (g.f.grower ? ' (' + esc(g.f.grower) + ')' : '')).join(', ')}`).join('<br>')}</p>` : ''}
+        <div class="list">${v.notes.map(n => noteCard(n, false)).join('') || '<p class="small muted" style="margin:0">No notes on this variety yet.</p>'}</div></div>`; }).join('')
+      || '<div class="empty"><h2>No varieties yet</h2><p class="muted">Varieties show up here from your fields\' crop records and from variety notes.</p></div>';
+  } else {
+    const l = noteList(n => (jtab === 'all' || (jtab === 'watch' ? n.watch : n.kind === jtab)) && match(n));
+    body = `<div class="list">${l.map(n => noteCard(n)).join('') || '<div class="empty"><h2>Nothing here yet</h2><p class="muted">Add a note with the buttons above, or from a field or grower page.</p></div>'}</div>`;
+  }
+  return `<div class="title"><h2>Journal</h2><div class="row"><button class="btn sm go" data-act="newNote" data-id="field:">+ Field note</button><button class="btn sm go" data-act="newNote" data-id="farm:">+ Farm note</button><button class="btn sm go" data-act="newNote" data-id="variety::">+ Variety note</button><button class="btn sm go" data-act="newNote" data-id="general:">+ General note</button></div></div>
+  <div class="row" style="margin-bottom:12px">${tabs.map(([k, l]) => `<button class="btn sm ${jtab === k ? 'on' : ''}" data-act="jTab" data-id="${k}">${l}</button>`).join('')}<input id="jq" type="search" placeholder="Search notes" value="${esc(jq)}" style="flex:1 1 200px" aria-label="Search notes"></div>
+  ${body}`;
+}
+function noteForm() {
+  const n = view.id ? notes.get(view.id) : { kind: view.kind, ...(view.pre || {}), season };
+  if (!n) return journalView();
+  const k = n.kind, fl = [...fields.values()].filter(f => isCurrent(f) || f.id === n.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
+  const gl = growerList(), gsel = growerRecs.get(n.growerId) || gl[0];
+  const allVars = [...new Set([...fields.values()].flatMap(f => Object.values(f.years || {}).map(v => v?.variety)).concat([...notes.values()].map(x => x.variety)).filter(Boolean))].sort();
+  const seasonOpts = [...new Set([...seasons(), ...(n.season ? [n.season] : [])])].sort().reverse();
+  const row = (label, html) => `<div><label>${label}</label>${html}</div>`;
+  let ctx = '';
+  if (k === 'field') ctx = row('Field', `<select id="n_field">${fl.map(f => `<option value="${esc(f.id)}" ${f.id === n.fieldId ? 'selected' : ''}>${esc(f.name)}${f.grower ? ' — ' + esc(f.grower) : ''}</option>`).join('')}</select>`)
+    + `<div><label>&nbsp;</label><label style="display:flex;gap:8px;align-items:center;min-height:44px;color:inherit;font-weight:500"><input type="checkbox" id="n_watch" ${n.watch ? 'checked' : ''}> Watch-out (keep at the top; shows when scouting this field)</label></div>`;
+  if (k === 'farm') ctx = row('Grower', `<select id="n_grower">${gl.map(g => `<option value="${esc(g.id)}" ${g.id === gsel?.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`)
+    + row('Farm', `<input id="n_farm" list="nfarms" value="${esc(n.farm || '')}" placeholder="Leave blank for the whole operation"><datalist id="nfarms">${(gsel?.farms || []).map(x => `<option value="${esc(x)}">`).join('')}</datalist>`)
+    + row('Topic (optional)', `<input id="n_title" value="${esc(n.title || '')}" placeholder="e.g. Monitor setup, Tile, Tank mix practice">`);
+  if (k === 'variety') ctx = row('Crop', `<select id="n_crop"><option value="">—</option>${Object.entries(CROPS).map(([c, x]) => `<option value="${c}" ${c === n.crop ? 'selected' : ''}>${x.label}</option>`).join('')}</select>`)
+    + row('Variety / hybrid', `<input id="n_variety" list="nvars" value="${esc(n.variety || '')}" required><datalist id="nvars">${allVars.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`)
+    + row('Rating (optional)', `<select id="n_rating"><option value="">—</option>${[5, 4, 3, 2, 1].map(r => `<option value="${r}" ${+n.rating === r ? 'selected' : ''}>${'★'.repeat(r)}${'☆'.repeat(5 - r)}</option>`).join('')}</select>`);
+  if (k === 'general') ctx = row('Title', `<input id="n_title" value="${esc(n.title || '')}" required placeholder="e.g. What I learned about late-season Cercospora">`)
+    + row('Tags (separate with commas)', `<input id="n_tags" value="${esc((n.tags || []).join(', '))}" placeholder="e.g. fungicide, sugar beet">`);
+  if (k === 'farm' && !gl.length) return `<div class="empty"><h2>Add a grower first</h2><p class="muted">Farm notes belong to a grower.</p><button class="btn go" data-act="newGrower">+ Add grower</button></div>`;
+  if (k === 'field' && !fl.length) return `<div class="empty"><h2>Add a field first</h2></div>`;
+  return `<div class="title"><h2>${view.id ? 'Edit' : 'New'} ${esc((NOTE_KINDS[k] || 'note').replace(/s$/, '').replace('journal', 'note').toLowerCase())}</h2></div>
+  <form id="nform" class="sec"><div class="grid">${ctx}${row('Season', `<select id="n_season"><option value="">Not tied to a season</option>${seasonOpts.map(y => `<option ${y === n.season ? 'selected' : ''}>${y}</option>`).join('')}</select>`)}${row('Date', `<input id="n_date" type="date" value="${esc(n.date || today())}">`)}</div>
+  <div style="margin-top:12px"><label for="n_text">Note</label><textarea id="n_text" style="min-height:160px" required>${esc(n.text || '')}</textarea></div>
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save note</button><button class="btn" type="button" data-act="noteBack">Cancel</button>
+  ${view.id ? `<button class="btn warn" type="button" data-act="delNote" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'n' + view.id ? 'Tap again to delete' : 'Delete note'}</button>` : ''}</div></form>`;
+}
+function saveNote() {
+  const v = id => document.getElementById(id)?.value.trim() ?? '';
+  const base = view.id ? notes.get(view.id) : { id: uid(), kind: view.kind, created: new Date().toISOString(), by: localStorage.getItem('fs:scout') || user?.email || '' };
+  const o = { ...base, text: v('n_text'), season: v('n_season'), date: v('n_date') || today(), updated: new Date().toISOString() };
+  if (!o.text) { toast('Write the note first'); return; }
+  if (o.kind === 'field') { o.fieldId = v('n_field'); o.watch = !!document.getElementById('n_watch')?.checked; o.growerId = fields.get(o.fieldId)?.growerId || ''; }
+  if (o.kind === 'farm') { o.growerId = v('n_grower'); o.farm = v('n_farm'); o.title = v('n_title'); const g = growerRecs.get(o.growerId); if (g && o.farm && !(g.farms || []).includes(o.farm)) put('growers', { ...g, farms: [...(g.farms || []), o.farm] }); }
+  if (o.kind === 'variety') { o.crop = v('n_crop'); o.variety = v('n_variety'); o.rating = +v('n_rating') || 0; if (!o.variety) { toast('Name the variety'); return; } }
+  if (o.kind === 'general') { o.title = v('n_title'); o.tags = v('n_tags').split(',').map(t => t.trim().replace(/^#/, '')).filter(Boolean); if (!o.title) { toast('Give the note a title'); return; } }
+  put('notes', o); toast('Note saved'); go(view.from || { name: 'journal' });
+}
 
 /* ---------- Growers ---------- */
 function growersView() {
@@ -748,6 +858,7 @@ function growerView() {
     <div><dt>Address</dt><dd>${esc(g.address || '—')}</dd></div>
   </dl>${g.notes ? `<p style="margin:12px 0 0;white-space:pre-wrap">${esc(g.notes)}</p>` : ''}</div>
   ${fs.length ? '<div class="sec"><h2>Fields</h2><div id="gmap" class="lmap" style="margin-bottom:12px"></div><div class="list">' + fs.map(fieldRow).join('') + '</div></div>' : `<div class="sec"><h2>Fields</h2><p class="muted" style="margin:0">No fields yet. Pick ${esc(g.name)} as the grower when you add or edit a field.</p></div>`}
+  ${farmNotesSec(g)}
   ${me.role === 'owner' && store.mode === 'cloud' ? `<div class="sec"><h2>HCC Connect access</h2><p class="small" style="margin-top:0">People added here sign in to HCC Connect and see ${esc(g.name)}'s fields only.</p>
     <div class="list">${acc.map(m => `<div class="item"><div>${esc(m.id)}</div><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div>`).join('') || '<p class="small muted">No one yet.</p>'}</div>
     <form id="mform" class="row" style="margin-top:10px"><input id="m_email" type="email" placeholder="${esc(g.email || 'grower@example.com')}" value="${esc(acc.length ? '' : g.email || '')}" style="flex:1 1 240px" aria-label="Email to give access"><input type="hidden" id="m_role" value="grower"><input type="hidden" id="m_gid" value="${esc(g.id)}"><button class="btn go" type="submit">Give access</button></form></div>` : ''}`;
@@ -811,7 +922,7 @@ const acts = {
   syncNow: async (_, b) => { b.textContent = 'Checking…'; const t = new Promise(r => setTimeout(() => r('timeout'), 8000)); const r = await Promise.race([store.pending().then(() => 'ok'), t]); b.textContent = 'Check sync'; toast(r === 'ok' ? 'Everything is synced' : 'Still waiting for signal — your changes are safe on this device'); },
   /* map */
   mSpots: () => { mapState.spots = !mapState.spots; document.querySelector('[data-act=mSpots]')?.classList.toggle('on', mapState.spots); drawFieldLayer(); },
-  mPlss: () => { M.setPlss(!M.plssOn()); maps.forEach(m => M.setLayer(m, m._fsKind)); document.querySelector('[data-act=mPlss]')?.classList.toggle('on', M.plssOn()); if (M.plssOn() && big && big.getZoom() < 9) toast('Zoom in to see townships; section numbers show up close'); },
+  mPlss: () => { M.setPlss(!M.plssOn()); maps.forEach(m => M.setLayer(m, m._fsKind)); document.querySelector('[data-act=mPlss]')?.classList.toggle('on', M.plssOn()); if (M.plssOn()) toast('Counties show when zoomed out, townships as you zoom in, and section numbers up close'); },
   mFit: () => { const b = fitBounds(); if (b && big) big.fitBounds(b, { padding: [30, 30] }); },
   mLocate: async () => {
     if (M.gps.id != null) { M.gps.stop(); mapState.locate = false; document.getElementById('m_loc')?.classList.remove('on'); return; }
@@ -861,6 +972,13 @@ const acts = {
   shareRep: id => shareReport(id),
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
+  journal: () => go({ name: 'journal' }),
+  jTab: k => { jtab = k; render(); },
+  newNote: spec => { const [kind, a = '', b = ''] = spec.split(':'); const pre = kind === 'field' ? { fieldId: a || filter.lastField } : kind === 'farm' ? { growerId: a } : kind === 'variety' ? { crop: a, variety: b } : {};
+    const from = ['field', 'grower'].includes(view.name) ? { name: view.name, id: view.id } : { name: 'journal' }; go({ name: 'noteForm', kind, pre, from }); },
+  editNote: id => { const from = ['field', 'grower'].includes(view.name) ? { name: view.name, id: view.id } : { name: 'journal' }; go({ name: 'noteForm', id, from }); },
+  noteBack: () => go(view.from || { name: 'journal' }),
+  delNote: id => { if (armed !== 'n' + id) { armed = 'n' + id; render(); return; } const from = view.from; del('notes', id); toast('Note deleted'); go(from || { name: 'journal' }); },
   growers: () => go({ name: 'growers' }), grower: id => go({ name: 'grower', id }), newGrower: () => go({ name: 'growerForm' }), editGrower: id => go({ name: 'growerForm', id }),
   delGrower: id => { if (armed !== 'g' + id) { armed = 'g' + id; render(); return; } if (growerFields(id).length) { toast('Move or delete its fields first'); return; } del('growers', id); toast('Grower deleted'); go({ name: 'growers' }); },
   csv, backup, sample
@@ -872,6 +990,7 @@ document.addEventListener('submit', e => {
   const id = e.target.id;
   if (id === 'fform') saveField(); else if (id === 'vform') saveVisit(); else if (id === 'bform') saveBulk(); else if (id === 'authform') submitAuth();
   else if (id === 'gform') saveGrower();
+  else if (id === 'nform') saveNote();
   else if (id === 'mform') {
     const em = document.getElementById('m_email').value.trim().toLowerCase(), role = document.getElementById('m_role')?.value || 'scout', gid = document.getElementById('m_gid')?.value || '';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast('Enter an email address'); return; }
@@ -880,12 +999,13 @@ document.addEventListener('submit', e => {
     render(); toast(`${em} added — they can now create an account with that email${role === 'grower' ? ' and sign in to HCC Connect' : ''}`);
   }
 });
-app.addEventListener('input', e => { if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+app.addEventListener('input', e => { if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 app.addEventListener('change', async e => {
   const id = e.target.id;
   if (id === 'fg') { filter.grower = e.target.value; render(); }
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
+  if (id === 'n_grower') { const g = growerRecs.get(e.target.value); const dl = document.getElementById('nfarms'); if (dl) dl.innerHTML = (g?.farms || []).map(x => `<option value="${esc(x)}">`).join(''); }
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
   if (id === 'm_role') { const g = document.getElementById('m_gid'); if (g && g.tagName === 'SELECT') g.hidden = e.target.value !== 'grower'; }
   if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
@@ -908,7 +1028,7 @@ app.addEventListener('change', async e => {
 });
 
 /* ---------- data + startup ---------- */
-const editing = () => ['visitForm', 'fieldForm', 'bulk', 'growerForm'].includes(view.name) || !!pending || !!busy;
+const editing = () => ['visitForm', 'fieldForm', 'bulk', 'growerForm', 'noteForm'].includes(view.name) || !!pending || !!busy;
 function setSync() {
   const el = document.getElementById('sync'); if (!el) return;
   const off = !navigator.onLine || pendingCols.size;
@@ -954,13 +1074,14 @@ function subscribeAll() {
     return;
   }
   subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied') toast('Grower records need the new Firebase rules — see the update steps'); }));
+  subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied') toast('The journal needs the updated Firebase rules — see the update steps'); }));
   if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('members', rows => { members.clear(); rows.forEach(r => members.set(r.id, r)); if (['settings', 'grower', 'growers'].includes(view.name)) render(); }, () => {}));
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
   try { store = await createStore(CFG); }
   catch (e) { app.innerHTML = `<div class="auth sec"><h2>Can't start</h2><p>${esc(e.message || e)}</p><p class="small muted">The first launch needs an internet connection to load the map and sync tools.</p><button class="btn go" data-act="retry">Try again</button></div>`; return; }
-  store.onError = (e, c) => { if (c === 'growers') { toast('Could not save the grower — the new Firebase rules may not be published yet'); return; } if (c === 'members') { members.clear(); toast('Only the account owner can change the team'); render(); return; } if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Could not save: ' + (e?.message || e)); };
+  store.onError = (e, c) => { if (c === 'notes') { toast('Could not save the note — the updated Firebase rules may not be published yet'); return; } if (c === 'growers') { toast('Could not save the grower — the new Firebase rules may not be published yet'); return; } if (c === 'members') { members.clear(); toast('Only the account owner can change the team'); render(); return; } if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Could not save: ' + (e?.message || e)); };
   user = undefined; render();
   store.start(async u => {
     user = u; denied = false;

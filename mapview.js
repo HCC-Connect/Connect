@@ -22,7 +22,7 @@ const overlayUrl = (svc, layers, z, x, y, px) => {
 };
 // These squares are 512 px, so Leaflet counts them one zoom level coarser (zoomOffset -1): the grid zoom is c.z + zoomOffset.
 const Overlay = L.TileLayer.extend({ getTileUrl(c) { return overlayUrl(this.options.svc, this.options.layers, c.z + (this.options.zoomOffset || 0), c.x, c.y, 512); } });
-const overlay = (svc, layers, minZoom) => new Overlay('', { svc, layers, tileSize: 512, zoomOffset: -1, minZoom, maxZoom: 21, maxNativeZoom: 19, errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });
+const overlay = (svc, layers, minZoom, maxZoom = 21) => new Overlay('', { svc, layers, tileSize: 512, zoomOffset: -1, minZoom, maxZoom, maxNativeZoom: 19, errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
 export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names' };
@@ -46,9 +46,14 @@ export function setLayer(map, kind) {
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
   if (kind === 'topo') map._fsLayers.push(overlay('transportation', '', 6).addTo(map), overlay('geonames', 'show:1,2,3', 6).addTo(map));
-  // Townships and sections (any imagery): BLM survey grid with section numbers and T-R labels,
-  // plus civil township (minor civil division) and county lines and names from USGS.
-  if (plssOn()) map._fsLayers.push(overlay('govunits', 'show:3,6,23,26', 8).addTo(map), overlay(BLM, 'show:1,2', 9).addTo(map));
+  // Counties, townships and sections (any imagery), one level of detail at a time:
+  //   zoom 7-10  counties: lines and names (USGS)
+  //   zoom 11-13 townships: survey township lines with T-R labels (BLM), civil township names and county lines (USGS)
+  //   zoom 14+   sections: section lines and numbers, with township lines and T-R labels (BLM)
+  if (plssOn()) map._fsLayers.push(
+    overlay('govunits', 'show:3,23', 7, 10).addTo(map),
+    overlay('govunits', 'show:6,23', 11, 13).addTo(map), overlay(BLM, 'show:1', 11, 13).addTo(map),
+    overlay(BLM, 'show:1,2', 14).addTo(map));
   map._fsKind = kind;
 }
 
