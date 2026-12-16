@@ -18,7 +18,8 @@ const overlayUrl = (svc, layers, z, x, y, px) => {
   const s = 2 * E / 2 ** z, minx = -E + x * s, maxy = E - y * s;
   return `${CARTO}${svc}/MapServer/export?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${px},${px}&dpi=96&format=png32&transparent=true${layers ? '&layers=' + layers : ''}&f=image`;
 };
-const Overlay = L.TileLayer.extend({ getTileUrl(c) { return overlayUrl(this.options.svc, this.options.layers, c.z, c.x, c.y, 512); } });
+// These squares are 512 px, so Leaflet counts them one zoom level coarser (zoomOffset -1): the grid zoom is c.z + zoomOffset.
+const Overlay = L.TileLayer.extend({ getTileUrl(c) { return overlayUrl(this.options.svc, this.options.layers, c.z + (this.options.zoomOffset || 0), c.x, c.y, 512); } });
 const overlay = (svc, layers, minZoom) => new Overlay('', { svc, layers, tileSize: 512, zoomOffset: -1, minZoom, maxZoom: 21, maxNativeZoom: 19, errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
