@@ -1,7 +1,7 @@
 // Data layer. "cloud" = Firebase (syncs between devices, works offline and
 // catches up when signal returns). "local" = this device only (IndexedDB).
 const FB = 'https://www.gstatic.com/firebasejs/12.11.0/';
-const COLS = ['fields', 'visits', 'photos', 'members'];
+const COLS = ['fields', 'visits', 'photos', 'members', 'growers'];
 const plain = o => JSON.parse(JSON.stringify(o)); // Firestore rejects undefined values
 
 export async function createStore(cfg) {
@@ -11,8 +11,8 @@ export async function createStore(cfg) {
 /* ---------------- this device only ---------------- */
 async function local() {
   const db = await new Promise((ok, no) => {
-    const r = indexedDB.open('fieldscout', 1);
-    r.onupgradeneeded = () => COLS.forEach(s => r.result.createObjectStore(s, { keyPath: 'id' }));
+    const r = indexedDB.open('fieldscout', 2);
+    r.onupgradeneeded = () => COLS.forEach(s => { if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' }); });
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
   const run = (s, mode, fn) => new Promise((ok, no) => {
@@ -27,6 +27,7 @@ async function local() {
     subscribe(c, cb) { (subs[c] = subs[c] || []).push(cb); emit(c); return () => {}; },
     put(c, o) { return run(c, 'readwrite', s => s.put(plain(o))).then(() => emit(c)); },
     del(c, id) { return run(c, 'readwrite', s => s.delete(id)).then(() => emit(c)); },
+    get: (c, id) => run(c, 'readonly', s => s.get(id)).then(d => d || null),
     getPhoto: id => run('photos', 'readonly', s => s.get(id)),
     putPhoto: p => run('photos', 'readwrite', s => s.put(p)),
     delPhoto: id => run('photos', 'readwrite', s => s.delete(id)),
@@ -57,9 +58,18 @@ async function cloud(cfg) {
     reset: e => A.sendPasswordResetEmail(auth, e.trim()),
     async refresh() { const u = auth.currentUser; if (!u) return false; await u.reload(); await u.getIdToken(true); return auth.currentUser.emailVerified; },
     signOut: () => A.signOut(auth),
-    subscribe(c, cb, err) {
-      return F.onSnapshot(F.collection(db, c), { includeMetadataChanges: true },
+    // wh: optional filters, e.g. [['growerId', '==', 'abc']] (growers only see their own records)
+    subscribe(c, cb, err, wh = []) {
+      const ref = wh.length ? F.query(F.collection(db, c), ...wh.map(w => F.where(...w))) : F.collection(db, c);
+      return F.onSnapshot(ref, { includeMetadataChanges: true },
         s => cb(s.docs.map(d => ({ ...d.data(), id: d.id })), s.metadata), err);
+    },
+    async get(c, id) {
+      try { const s = await F.getDoc(F.doc(db, c, id)); return s.exists() ? { ...s.data(), id: s.id } : null; }
+      catch (e) {
+        if (e?.code === 'permission-denied') throw e;
+        try { const s = await F.getDocFromCache(F.doc(db, c, id)); return s.exists() ? { ...s.data(), id: s.id } : null; } catch { return null; }
+      }
     },
     // Writes are not awaited: offline, they only resolve when the server confirms.
     put(c, o) { F.setDoc(F.doc(db, c, o.id), plain(o)).catch(e => S.onError?.(e, c)); return Promise.resolve(); },
