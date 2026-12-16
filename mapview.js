@@ -5,16 +5,24 @@ export const TILE_CACHE = 'fs-tiles-v2';
 
 /* ---------- imagery ---------- */
 const BASE = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/';
-const TOPO = 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/';
 export const baseUrl = (z, x, y) => `${BASE}${z}/${y}/${x}`;
 export const naipUrl = (z, x, y) => {
   const s = 2 * E / 2 ** z, minx = -E + x * s, maxy = E - y * s;
   return `https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image`;
 };
 const NaipLayer = L.TileLayer.extend({ getTileUrl(c) { return naipUrl(c.z, c.x, c.y); } });
+// Roads and place names drawn on the fly by USGS, with a see-through background, laid over the imagery.
+// (USGS retired its combined "Imagery Topo" map in November 2026.)
+const CARTO = 'https://carto.nationalmap.gov/arcgis/rest/services/';
+const overlayUrl = (svc, layers, z, x, y, px) => {
+  const s = 2 * E / 2 ** z, minx = -E + x * s, maxy = E - y * s;
+  return `${CARTO}${svc}/MapServer/export?bbox=${minx.toFixed(2)},${(maxy - s).toFixed(2)},${(minx + s).toFixed(2)},${maxy.toFixed(2)}&bboxSR=3857&imageSR=3857&size=${px},${px}&dpi=96&format=png32&transparent=true${layers ? '&layers=' + layers : ''}&f=image`;
+};
+const Overlay = L.TileLayer.extend({ getTileUrl(c) { return overlayUrl(this.options.svc, this.options.layers, c.z, c.x, c.y, 512); } });
+const overlay = (svc, layers, minZoom) => new Overlay('', { svc, layers, tileSize: 512, zoomOffset: -1, minZoom, maxZoom: 21, maxNativeZoom: 19, errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==' });
 const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 const ATTR = 'Imagery: USDA NAIP via USGS The National Map';
-export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names (zoomed out)' };
+export const LAYERS = { imagery: 'Imagery', naip: 'Imagery + sharper NAIP', topo: 'Imagery + roads & names' };
 const pref = (k, d) => { try { return localStorage.getItem('fs:' + k) ?? d; } catch { return d; } };
 export const setPref = (k, v) => { try { localStorage.setItem('fs:' + k, v); } catch {} };
 
@@ -29,12 +37,11 @@ export function makeMap(el, opts = {}) {
 }
 export function setLayer(map, kind) {
   map._fsLayers.forEach(l => l.remove());
-  // USGSImageryOnly has tiles to zoom 16; USGSImageryTopo (roads & names) only to zoom 15.
-  const base = L.tileLayer((kind === 'topo' ? TOPO : BASE) + '{z}/{y}/{x}', { maxNativeZoom: kind === 'topo' ? 15 : 16, maxZoom: 21, attribution: ATTR });
+  const base = L.tileLayer(BASE + '{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 21, attribution: ATTR });
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
   // Past the roads layer's last zoom, sharp NAIP takes over so close-up imagery stays clear.
-  if (kind === 'topo') map._fsLayers.push(new NaipLayer('', { minZoom: 16, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
+  if (kind === 'topo') map._fsLayers.push(overlay('transportation', '', 6).addTo(map), overlay('geonames', 'show:1,2,3', 6).addTo(map));
   map._fsKind = kind;
 }
 

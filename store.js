@@ -80,7 +80,9 @@ async function cloud(cfg) {
     },
     putPhoto(p) { F.setDoc(F.doc(db, 'photos', p.id), p).catch(e => S.onError?.(e)); return Promise.resolve(); },
     delPhoto(id) { F.deleteDoc(F.doc(db, 'photos', id)).catch(() => {}); return Promise.resolve(); },
-    pending: () => F.waitForPendingWrites(db)
+    pending: () => F.waitForPendingWrites(db),
+    // Erase the offline copy kept on this device (used when someone's access is removed).
+    async wipe() { try { await F.terminate(db); await F.clearIndexedDbPersistence(db); } catch {} try { Object.keys(localStorage).filter(k => k.startsWith('fs:me:')).forEach(k => localStorage.removeItem(k)); } catch {} }
   };
   return S;
 }

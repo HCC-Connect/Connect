@@ -37,7 +37,8 @@ const geomOf = f => { try { return f?.geom ? JSON.parse(f.geom) : []; } catch { 
 
 /* ---------- crop years ---------- */
 const THIS_YEAR = String(new Date().getFullYear());
-let season = (() => { try { return localStorage.getItem('fs:season') || THIS_YEAR; } catch { return THIS_YEAR; } })();
+// The season you picked is remembered only within a calendar year; in January the app moves to the new year on its own.
+let season = (() => { try { const [y, set] = (localStorage.getItem('fs:season') || '').split('|'); return y && set === THIS_YEAR ? y : THIS_YEAR; } catch { return THIS_YEAR; } })();
 const yearOf = d => (d || '').slice(0, 4) || THIS_YEAR;
 const legacyYear = f => (f.created || '').slice(0, 4) || THIS_YEAR;
 // A field's crop, variety and planting date for one season. Older fields kept one crop; it counts for the year they were made.
@@ -59,7 +60,7 @@ const loaded = { fields: false, visits: false, growers: false }, fromServer = {}
 let me = { role: 'owner' };
 const staff = () => me.role !== 'grower';
 const brand = () => staff() ? 'HoverView' : 'HCC Connect';
-let view = { name: 'map' }, filter = { q: '', grower: '', status: '' };
+let view = { name: 'map' }, filter = { q: '', grower: '', status: '', past: false };
 let draft = null, armed = null, pending = null, busy = '';
 let maps = [], cleanups = [], tool = null;
 const mapState = { draw: null, spots: true, panel: null, saving: null, locate: false };
@@ -81,6 +82,8 @@ function growerByName(name, create = true) {
   if (hit || !create) return hit || null;
   const g = { id: uid(), name: n, farms: [], created: today() }; put('growers', g); return g;
 }
+// Past growers and fields stay in the database but drop off the map and lists. Growers always see their own.
+const isCurrent = f => !staff() || (!f.inactive && !growerRecs.get(f.growerId)?.inactive);
 const growerFields = gid => [...fields.values()].filter(f => f.growerId === gid).sort((a, b) => a.name.localeCompare(b.name));
 const fname = id => fields.get(id)?.name || '(deleted field)';
 const locOf = f => { const p = geomOf(f); const c = p.length ? Geo.centroid(p) : null; return c ? { lat: c[1], lng: c[0] } : f.lat && f.lng ? { lat: +f.lat, lng: +f.lng } : null; };
@@ -151,7 +154,7 @@ async function submitAuth() {
 
 /* ---------- Map tab ---------- */
 function mapView() {
-  const d = mapState.draw, gs = growers();
+  const d = mapState.draw, gs = [...new Set([...fields.values()].filter(isCurrent).map(f => f.grower).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   after = mapAfter;
   return `<div class="mapwrap"><div id="bigmap"></div>
   <div class="mtools">
@@ -185,7 +188,7 @@ function mapAfter() {
   if (mapState.draw) startDraw(); else drawPanel();
 }
 function fitBounds() {
-  const pts = [...fields.values()].filter(f => !filter.grower || f.grower === filter.grower).flatMap(f => { const p = geomOf(f); if (p.length) return M.toLL(p).flat(2); const c = locOf(f); return c ? [[c.lat, c.lng]] : []; });
+  const pts = [...fields.values()].filter(f => isCurrent(f) && (!filter.grower || f.grower === filter.grower)).flatMap(f => { const p = geomOf(f); if (p.length) return M.toLL(p).flat(2); const c = locOf(f); return c ? [[c.lat, c.lng]] : []; });
   return pts.length ? L.latLngBounds(pts) : null;
 }
 function drawFieldLayer() {
@@ -194,7 +197,7 @@ function drawFieldLayer() {
   fieldLayer = L.layerGroup().addTo(big); spotLayer = L.layerGroup().addTo(big);
   const drawing = !!mapState.draw;
   for (const f of fields.values()) {
-    if (filter.grower && f.grower !== filter.grower) continue;
+    if (!isCurrent(f) || (filter.grower && f.grower !== filter.grower)) continue;
     if (drawing && f.id === mapState.draw) continue;
     const s = statusOf(f.id), p = geomOf(f), col = ACOL[s];
     let shape;
@@ -207,7 +210,7 @@ function drawFieldLayer() {
   if (mapState.spots && !drawing) {
     const cut = addDays(today(), -45);
     for (const v of visits.values()) {
-      if (!(v.pins || []).length || !fields.has(v.fieldId)) continue;
+      if (!(v.pins || []).length || !fields.has(v.fieldId) || !isCurrent(fields.get(v.fieldId))) continue;
       if (filter.grower && fields.get(v.fieldId).grower !== filter.grower) continue;
       if (v.date < cut && !(v.followUp && !v.followDone)) continue;
       const col = ACOL[v.action || 'none'];
@@ -253,7 +256,7 @@ function startDraw() {
 }
 function offlineOptions() {
   const opts = [], vis = big.getBounds(), b = [vis.getWest(), vis.getSouth(), vis.getEast(), vis.getNorth()];
-  const fs = [...fields.values()].filter(f => !filter.grower || f.grower === filter.grower);
+  const fs = [...fields.values()].filter(f => isCurrent(f) && (!filter.grower || f.grower === filter.grower));
   const boxes = fs.map(f => { const p = geomOf(f); if (p.length) return M.bboxOf(p, 150); const c = locOf(f); return c ? M.bboxOf([[[[c.lng, c.lat]]]], 900) : null; }).filter(Boolean);
   if (boxes.length) opts.push({ label: `${filter.grower ? filter.grower + "'s" : 'All'} fields (${boxes.length})`, urls: M.planTiles(boxes) });
   if (big.getZoom() >= 12) opts.push({ label: 'The area on screen now', urls: M.planTiles([b]) });
@@ -264,9 +267,10 @@ function offlineOptions() {
 /* ---------- Fields list ---------- */
 function home() {
   if (!loaded.fields) return '<p class="muted">Loading your fields…</p>';
-  const all = [...fields.values()];
-  if (!all.length && !staff()) return `<div class="empty"><h2>Welcome to HCC Connect</h2><p class="muted">Your fields will appear here once Hoversten Crop Consulting has set them up for you.</p></div>`;
-  if (!all.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="sample">Try sample data</button></div></div>`;
+  const everything = [...fields.values()], nPast = everything.filter(f => !isCurrent(f)).length;
+  const all = everything.filter(f => filter.past || isCurrent(f));
+  if (!everything.length && !staff()) return `<div class="empty"><h2>Welcome to HCC Connect</h2><p class="muted">Your fields will appear here once Hoversten Crop Consulting has set them up for you.</p></div>`;
+  if (!everything.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="sample">Try sample data</button></div></div>`;
   const t = today(), wk = addDays(t, -7), vs = [...visits.values()];
   const need = all.filter(f => statusOf(f.id) === 'treat').length, due = vs.filter(v => v.followUp && !v.followDone && v.followUp <= t).length;
   const stale = all.filter(f => { const l = lastVisit(f.id); return !l || l.date < addDays(t, -10); }).length;
@@ -279,12 +283,13 @@ function home() {
   <div class="tools"><input id="q" type="search" placeholder="Search fields, growers, farms, crops" value="${esc(filter.q)}" aria-label="Search">${seasonSel('fy')}
     <select id="fg" aria-label="Grower"><option value="">All growers</option>${growers().map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>
     <select id="fs" aria-label="Status"><option value="">Any status</option>${['treat', 'monitor', 'none', 'new'].map(s => `<option value="${s}" ${s === filter.status ? 'selected' : ''}>${s === 'new' ? 'Not scouted' : ACT[s]}</option>`).join('')}</select></div>
+  ${nPast ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:0 0 10px;color:inherit;font-weight:500"><input type="checkbox" id="fpast" ${filter.past ? 'checked' : ''}> Show ${nPast} past field${nPast === 1 ? '' : 's'} (growers or fields you no longer scout)</label>` : ''}
   <div class="list" id="flist">${list.map(fieldRow).join('') || '<p class="muted">No fields match.</p>'}</div>
   <div class="row" style="margin-top:16px"><button class="btn go" data-act="mNewField">+ Draw a field</button><button class="btn" data-act="newField">+ Add without boundary</button><button class="btn" data-act="bulk">Import boundaries</button></div>`;
 }
 function fieldRow(f) {
   const l = lastVisit(f.id), top = l ? (l.obs || []).filter(o => o.issue && o.sev !== 'None').slice(0, 3).map(o => o.issue).join(', ') : '';
-  return `<button class="item" data-act="field" data-id="${esc(f.id)}"><div><h3>${esc(f.name)}</h3><div class="muted small">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${f.grower || f.farm ? ' · ' : ''}${esc(cropLabel(cropOf(f)) || 'no ' + season + ' crop')}${f.acres ? ` · ${esc(f.acres)} ac` : ''}${f.geom ? '' : ' · no boundary'}</div>
+  return `<button class="item" data-act="field" data-id="${esc(f.id)}"><div><h3>${esc(f.name)}</h3><div class="muted small">${esc([f.grower, f.farm].filter(Boolean).join(' · '))}${f.grower || f.farm ? ' · ' : ''}${esc(cropLabel(cropOf(f)) || 'no ' + season + ' crop')}${f.acres ? ` · ${esc(f.acres)} ac` : ''}${f.geom ? '' : ' · no boundary'}${!isCurrent(f) ? ' · <b>past</b>' : ''}</div>
     <div class="small">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ` at ${esc(l.stage)}` : ''}${top ? ` — ${esc(top)}` : ''}` : (staff() ? '<span class="muted">No visits yet</span>' : '')}</div></div>${staff() ? pill(statusOf(f.id)) : ''}</button>`;
 }
 
@@ -328,7 +333,7 @@ function field() {
   const vs = fieldVisits(f.id, season), polys = geomOf(f), c = locOf(f), k = cy(f), S = staff();
   const hist = f.years ? Object.entries(f.years).filter(([, v]) => v && v.crop).sort((a, b) => b[0].localeCompare(a[0])) : (f.crop ? [[legacyYear(f), { crop: f.crop, variety: f.variety, planted: f.planted }]] : []);
   after = () => fieldMap(f, vs);
-  return `<div class="title"><div><p class="muted small" style="margin:0 0 4px">${S && f.growerId && growerRecs.has(f.growerId) ? `<a href="#" data-act="grower" data-id="${esc(f.growerId)}">${esc(f.grower || growerRecs.get(f.growerId).name)}</a>${f.farm ? ' · ' + esc(f.farm) : ''}` : esc([f.grower, f.farm].filter(Boolean).join(' · '))}</p><h2>${esc(f.name)}</h2></div>
+  return `<div class="title"><div><p class="muted small" style="margin:0 0 4px">${S && f.growerId && growerRecs.has(f.growerId) ? `<a href="#" data-act="grower" data-id="${esc(f.growerId)}">${esc(f.grower || growerRecs.get(f.growerId).name)}</a>${f.farm ? ' · ' + esc(f.farm) : ''}` : esc([f.grower, f.farm].filter(Boolean).join(' · '))}</p><h2>${esc(f.name)}</h2>${S && !isCurrent(f) ? `<p class="small" style="margin:6px 0 0"><span class="pill p-new">Past field</span> Kept on file; not shown on the map. ${f.inactive ? 'Edit the field to bring it back.' : 'Its grower is marked as a past client.'}</p>` : ''}</div>
     <div class="row">${seasonSel('fy')}${S ? `<button class="btn go" data-act="newVisit" data-id="${esc(f.id)}">+ Scouting visit</button><button class="btn" data-act="editField" data-id="${esc(f.id)}">Edit field</button>` : ''}</div></div>
   <div class="sec"><dl class="facts">
     <div><dt>${season} crop</dt><dd>${esc(cropLabel(k.crop) || '—')}${k.variety ? ` · ${esc(k.variety)}` : ''}</dd></div>
@@ -387,6 +392,7 @@ function fieldForm() {
     ${inp('planted', season + ' planting date', 'date')}
     ${view.geom ? '' : inp('lat', 'Latitude', 'text', 'inputmode="decimal" placeholder="e.g. 46.2652"') + inp('lng', 'Longitude', 'text', 'inputmode="decimal" placeholder="e.g. -96.6059"')}
   </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="f_current" ${f0.inactive ? '' : 'checked'}> Currently scouting this field (untick to keep it on file but off the map and lists)</label>
   <div style="margin-top:12px"><label for="f_notes">Notes (rotation, tillage, drainage tile, history)</label><textarea id="f_notes">${esc(f.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save field</button><button class="btn" type="button" data-act="${view.id ? 'field' : 'map'}" data-id="${esc(view.id || '')}">Cancel</button>
   ${view.id ? `<button class="btn warn" type="button" data-act="delField" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'f' + view.id ? 'Tap again to delete field and its visits' : 'Delete field'}</button>` : ''}</div></form>`;
@@ -400,6 +406,7 @@ function saveField() {
   if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
   const o = { ...base, name: g('name'), grower: gr?.name || '', growerId: gr?.id || '', farm, years, acres: g('acres'), notes: g('notes') };
   delete o.crop; delete o.variety; delete o.planted;
+  if (document.getElementById('f_current')?.checked === false) o.inactive = true; else delete o.inactive;
   if (base.growerId !== o.growerId) fieldVisits(o.id).forEach(v => put('visits', { ...v, growerId: o.growerId }));
   if (!view.geom) { o.lat = g('lat'); o.lng = g('lng'); }
   if (view.geom) { const c = Geo.centroid(view.geom); o.geom = JSON.stringify(view.geom); o.lat = c[1].toFixed(6); o.lng = c[0].toFixed(6); }
@@ -417,7 +424,7 @@ function visitForm() {
   }
   const d = draft, f = fields.get(d.fieldId) || {}, crop = cropOf(f, yearOf(d.date)) || 'other', st = (CROPS[crop] || CROPS.other).stages;
   after = bindVisit;
-  const opts = [...fields.values()].sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
+  const opts = [...fields.values()].filter(x => isCurrent(x) || x.id === d.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
   return `<div class="title"><h2>${view.vid ? 'Edit visit' : 'Scouting visit'}</h2></div><form id="vform">
   <div class="sec"><div class="grid">
     <div><label for="v_field">Field</label><select id="v_field">${opts.map(x => `<option value="${esc(x.id)}" ${x.id === d.fieldId ? 'selected' : ''}>${esc(x.name)}${x.grower ? ' — ' + esc(x.grower) : ''}</option>`).join('')}</select></div>
@@ -674,13 +681,14 @@ function sample() {
 
 /* ---------- Growers ---------- */
 function growersView() {
-  const gl = growerList();
+  const all = growerList(), gl = all.filter(g => !g.inactive), past = all.filter(g => g.inactive);
   const sum = g => { const fs = growerFields(g.id); const ac = Math.round(fs.reduce((t, f) => t + (+f.acres || 0), 0)); const crops = {}; fs.forEach(f => { const c = cropLabel(cropOf(f)); if (c) crops[c] = (crops[c] || 0) + (+f.acres || 0); }); return { n: fs.length, ac, crops: Object.entries(crops).sort((a, b) => b[1] - a[1]).map(([c, a]) => `${c} ${Math.round(a)} ac`).join(' · ') }; };
   const portal = gid => [...members.values()].filter(m => m.role === 'grower' && m.growerId === gid).length;
   return `<div class="title"><h2>Growers</h2><div class="row">${seasonSel('fy')}<button class="btn go" data-act="newGrower">+ Add grower</button></div></div>
   <div class="list">${gl.map(g => { const x = sum(g), pa = portal(g.id); return `<button class="item" data-act="grower" data-id="${esc(g.id)}"><div><h3>${esc(g.name)}</h3>
     <div class="small muted">${x.n} field${x.n === 1 ? '' : 's'} · ${x.ac.toLocaleString()} ac${(g.farms || []).length ? ' · ' + esc(g.farms.join(', ')) : ''}</div>
-    ${x.crops ? `<div class="small">${season}: ${esc(x.crops)}</div>` : ''}</div>${pa ? `<span class="pill p-none">HCC Connect · ${pa}</span>` : ''}</button>`; }).join('') || '<div class="empty"><h2>No growers yet</h2><p class="muted">Add a grower, or give a field a grower name and a record is made for you.</p></div>'}</div>`;
+    ${x.crops ? `<div class="small">${season}: ${esc(x.crops)}</div>` : ''}</div>${pa ? `<span class="pill p-none">HCC Connect · ${pa}</span>` : ''}</button>`; }).join('') || '<div class="empty"><h2>No current growers</h2><p class="muted">Add a grower, or give a field a grower name and a record is made for you.</p></div>'}</div>
+  ${past.length ? `<h2 style="font-size:26px;margin:24px 0 10px">Past growers · ${past.length}</h2><p class="small muted" style="margin-top:0">Kept on file with all their fields and visits, but off the map and field lists.</p><div class="list">${past.map(g => `<button class="item" data-act="grower" data-id="${esc(g.id)}"><div><h3>${esc(g.name)}</h3><div class="small muted">${growerFields(g.id).length} fields${g.lastSeason ? ' · last season ' + esc(g.lastSeason) : ''}</div></div><span class="pill p-new">Past</span></button>`).join('')}</div>` : ''}`;
 }
 function growerView() {
   const g = growerRecs.get(view.id); if (!g) return growersView();
@@ -697,6 +705,7 @@ function growerView() {
   };
   const tel = (g.phone || '').replace(/[^\d+]/g, '');
   return `<div class="row" style="margin-bottom:10px"><button class="btn sm" data-act="growers">← Growers</button></div>
+  ${g.inactive ? `<div class="banner">Past grower${g.lastSeason ? ' (last season ' + esc(g.lastSeason) + ')' : ''}: kept on file, but off the map and field lists. ${[...members.values()].some(m => m.role === 'grower' && m.growerId === g.id) ? 'They can still sign in to HCC Connect; remove their access below if you want that to stop.' : ''} Edit the grower to bring them back.</div>` : ''}
   <div class="title"><div><h2>${esc(g.name)}</h2><p class="muted" style="margin:4px 0 0">${fs.length} field${fs.length === 1 ? '' : 's'} · ${ac.toLocaleString()} ac${(g.farms || []).length ? ' · ' + esc(g.farms.join(', ')) : ''}</p></div>
     <div class="row">${seasonSel('fy')}<button class="btn" data-act="editGrower" data-id="${esc(g.id)}">Edit grower</button></div></div>
   <div class="sec"><dl class="facts">
@@ -716,7 +725,9 @@ function growerForm() {
   return `<div class="title"><h2>${view.id ? 'Edit grower' : 'New grower'}</h2></div>
   <form id="gform" class="sec"><div class="grid">
     ${inp('name', 'Grower or operation name', 'text', 'required')}${inp('phone', 'Phone', 'tel')}${inp('email', 'Email', 'email')}${inp('address', 'Address')}${inp('farms', 'Farms (separate with commas)')}
-  </div><div style="margin-top:12px"><label for="g_notes">Notes</label><textarea id="g_notes">${esc(g.notes || '')}</textarea></div>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="g_current" ${g.inactive ? '' : 'checked'}> Current client (untick for a past grower: everything stays on file, but their fields leave the map and lists)</label>
+  <div style="margin-top:12px"><label for="g_notes">Notes</label><textarea id="g_notes">${esc(g.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save grower</button><button class="btn" type="button" data-act="${view.id ? 'grower' : 'growers'}" data-id="${esc(view.id || '')}">Cancel</button>
   ${view.id ? (nf ? `<span class="small muted" style="margin-left:auto">${nf} field${nf === 1 ? '' : 's'} still belong to this grower, so it can't be deleted.</span>` : `<button class="btn warn" type="button" data-act="delGrower" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'g' + view.id ? 'Tap again to delete' : 'Delete grower'}</button>`) : ''}</div></form>`;
 }
@@ -725,6 +736,7 @@ function saveGrower() {
   const base = view.id ? growerRecs.get(view.id) : { id: uid(), created: today() };
   const o = { ...base, name: v('name'), phone: v('phone'), email: v('email').toLowerCase(), address: v('address'), farms: v('farms').split(',').map(x => x.trim()).filter(Boolean), notes: v('notes') };
   if (!o.name) { toast('Give the grower a name'); return; }
+  if (!document.getElementById('g_current').checked) { if (!o.inactive) o.lastSeason = season; o.inactive = true; } else { delete o.inactive; delete o.lastSeason; }
   const clash = [...growerRecs.values()].find(x => x.id !== o.id && (x.name || '').toLowerCase() === o.name.toLowerCase());
   if (clash) { toast('There is already a grower with that name'); return; }
   put('growers', o);
@@ -837,7 +849,8 @@ app.addEventListener('change', async e => {
   const id = e.target.id;
   if (id === 'fg') { filter.grower = e.target.value; render(); }
   if (id === 'fs') { filter.status = e.target.value; render(); }
-  if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
+  if (id === 'fpast') { filter.past = e.target.checked; render(); }
+  if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
   if (id === 'm_role') { const g = document.getElementById('m_gid'); if (g && g.tagName === 'SELECT') g.hidden = e.target.value !== 'grower'; }
   if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
   if (id === 'm_layer') { M.setPref('layer', e.target.value); maps.forEach(m => M.setLayer(m, e.target.value)); }
@@ -890,7 +903,13 @@ async function whoAmI() {
 }
 function subscribeAll() {
   subs.forEach(u => u?.()); subs = [];
-  const err = e => { if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Sync problem: ' + (e?.message || e)); };
+  const err = e => {
+    if (e?.code === 'permission-denied') {
+      // Access was removed (or never given): erase the offline copy on this device, unless unsynced changes are waiting.
+      if (!pendingCols.size && store.wipe) { fields.clear(); visits.clear(); growerRecs.clear(); store.wipe(); }
+      denied = true; render();
+    } else toast('Sync problem: ' + (e?.message || e));
+  };
   if (!staff()) {
     // Growers: only their own fields, and only the reports shared with them.
     subs.push(store.subscribe('fields', onData('fields', fields), err, [['growerId', '==', me.growerId]]),
