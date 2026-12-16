@@ -3,6 +3,8 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
+const VERSION = '2026-12-16c'; // shown in Settings, so you can tell which version is running
+console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -614,7 +616,7 @@ function settings() {
   const cloud = store.mode === 'cloud', mem = [...members.values()].sort((a, b) => a.id.localeCompare(b.id)), owner = me.role === 'owner';
   const roleLabel = m => m.role === 'grower' ? `Grower · ${esc(growerRecs.get(m.growerId)?.name || m.growerName || 'unknown')}` : 'Scout';
   if (!staff()) return `<div class="title"><h2>Settings</h2></div><div class="sec"><h2>Account</h2><p style="margin-top:0">Signed in to HCC Connect as <b>${esc(user?.email || '')}</b>.</p><button class="btn" data-act="signOut">Sign out</button></div>
-  <div class="sec"><h2>On your phone or iPad</h2><p class="small" style="margin:0">In Safari tap Share → <b>Add to Home Screen</b> to open HCC Connect like an app.</p></div>`;
+  <div class="sec"><h2>On your phone or iPad</h2><p class="small" style="margin:0">In Safari tap Share → <b>Add to Home Screen</b> to open HCC Connect like an app.</p></div><p class="small muted">App version ${VERSION}</p>`;
   return `<div class="title"><h2>Settings</h2></div>
   <div class="sec"><h2>Account & sync</h2>${cloud ? `<p style="margin-top:0">Signed in as <b>${esc(user.email)}</b> (${owner ? 'owner' : 'scout'}). Your data syncs to every device you sign in on, and saves on this iPad when there's no signal — it catches up when you're back in range.</p>
     <p class="small" id="syncmsg">${pendingCols.size ? 'Some changes are waiting for signal to sync.' : navigator.onLine ? 'Everything is synced.' : 'Offline — changes are saved here and will sync later.'}</p>
@@ -629,6 +631,7 @@ function settings() {
   <div class="sec"><h2>Offline map imagery</h2><p class="small" id="cinfo">Checking…</p><p class="small muted">Save imagery from the Map tab with Save offline. Viewed tiles are also kept automatically.</p><button class="btn warn" data-act="clearTiles">${armed === 'tiles' ? 'Tap again to delete saved imagery' : 'Delete saved imagery'}</button></div>
   <div class="sec"><h2>Your data</h2><div class="row"><button class="btn" data-act="csv">Export visits (CSV)</button><button class="btn" data-act="backup">Back up everything (.json)</button>${fileBtn('impfile', busy || 'Import a backup')}</div>
     <p class="small muted">Import a backup from the Claude version of Field scout (Fields page → Back up everything) or from this app. Items with the same ID are updated, not duplicated.</p></div>
+  <p class="small muted">App version ${VERSION}</p>
   <div class="sec"><h2>On the iPad</h2><p class="small" style="margin:0">Install: in Safari tap Share → <b>Add to Home Screen</b>. Location: allow it when asked; if you said no, go to Settings → Privacy & Security → Location Services → Safari Websites → While Using. Keep the app on screen while recording a drive — the iPad stops GPS for apps in the background.</p></div>`;
 }
 async function importBackup(file) {
