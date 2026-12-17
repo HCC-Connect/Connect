@@ -40,6 +40,8 @@ body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area
 nav{display:flex;gap:6px;margin-left:auto;overflow-x:auto;scrollbar-width:none}
 nav button{background:transparent;border:1px solid #1b211640;color:var(--barink);border-radius:8px;padding:0 12px;min-height:44px;font-weight:600;white-space:nowrap;flex:none}
 nav button.on{background:#1b21161f;border-color:#1b2116a0}
+#guidePop{position:fixed;z-index:1100;right:10px;background:var(--card,#fff);color:var(--ink,#152018);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px #0004;padding:8px;min-width:280px;display:grid;gap:4px}
+#guidePop a{display:block;padding:10px 12px;border-radius:8px;text-decoration:none;color:inherit;font-weight:600}#guidePop a:hover,#guidePop a:focus{background:var(--bg)}
 nav .primary{background:var(--straw);color:#1b1a0c;border-color:var(--straw)}
 .sync{width:10px;height:10px;border-radius:50%;background:#2d6a3a;flex:none;box-shadow:0 0 0 2px #ffffff80}
 .sync.off{background:#b07a00}.sync.err{background:#a8241c}
@@ -185,16 +187,18 @@ select.season{width:auto;min-width:0}
       <button data-act="growers" id="n-growers" data-staff>Growers</button>
       <button data-act="journal" id="n-journal" data-staff>Journal</button>
       <button data-act="products" id="n-products" data-staff>Products</button>
+      <button data-act="guides" id="n-guides" data-staff aria-haspopup="true" aria-expanded="false">NDSU guides ▾</button>
       <button data-act="follow" id="n-follow" data-staff>Follow-ups</button>
       <button data-act="settings" id="n-settings" aria-label="Settings">⚙</button>
       <button data-act="newVisit" class="primary" data-staff>+ Visit</button>
     </nav>
   </div>
 </header>
+  <div id="guidePop" role="menu" aria-label="NDSU pest guides" hidden></div>
 <main id="app"><p class="muted">Loading HoverView…</p></main>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="geo.js?v=2026-12-17i"></script>
-<script type="module" src="app.js?v=2026-12-17i"></script>
+<script src="geo.js?v=2026-12-17j"></script>
+<script type="module" src="app.js?v=2026-12-17j"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17i'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17j'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -625,6 +625,7 @@ function visitForm() {
       <div><label for="v_follow">Re-scout / follow-up by</label><input id="v_follow" type="date" value="${esc(d.followUp || '')}"></div></div>
     <div class="row small" style="margin-bottom:10px">Quick follow-up: ${[3, 5, 7, 14].map(n => `<button type="button" class="btn sm" data-act="fu" data-id="${n}">+${n} days</button>`).join('')}</div>
     ${!isBoss() ? '<p class="small muted" style="margin:0">Recommendations for the grower are added by Hoversten Crop Consulting when they review this report.</p>' : ''}
+    ${isBoss() ? `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>` : ''}
     ${!isBoss() ? '' : mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : isBoss() ? '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>' : ''}
     ${isBoss() && d.mix ? visitMixTable(d, f) : ''}
     ${isBoss() ? `<label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>` : ''}
@@ -1161,7 +1162,8 @@ const recFields = r => (r.fieldIds || []).map(id => fields.get(id)).filter(Boole
 const acresOf = fl => fl.reduce((t, f) => t + (num(f.acres) || 0), 0);
 const recTitle = r => r.title || recFields(r).map(f => f.name).join(', ') || 'Recommendation';
 function recBody(d, crop, acres, f) {
-  return `${mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>'}
+  return `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>
+  ${mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>'}
   ${d.mix ? visitMixTable(d, { acres: acres ? fmtN(acres) : '' }) : ''}
   <label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>`;
 }
@@ -1683,6 +1685,12 @@ const acts = {
     const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
   declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
+  // NDSU guides menu on the top bar.
+  guides: () => {
+    const pop = document.getElementById('guidePop'), b = document.getElementById('n-guides'), open = pop.hidden;
+    if (open) { pop.innerHTML = GUIDES.map(([l, u]) => `<a role="menuitem" href="${u}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join(''); pop.style.top = (document.querySelector('header').getBoundingClientRect().bottom + 6) + 'px'; }
+    pop.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) pop.querySelector('a')?.focus();
+  },
   epaFill: () => epaFill(), epaSearch: () => epaSearch(), epaPick: reg => { document.getElementById('p_epa').value = reg; document.getElementById('epaRes').innerHTML = ''; epaFill(reg); },
   dupProduct: id => go({ name: 'productForm', copy: id }),
   products: () => go({ name: 'products' }), pTab: t => { ptab = t; render(); },
@@ -1721,7 +1729,9 @@ const acts = {
   delGrower: id => { if (armed !== 'g' + id) { armed = 'g' + id; render(); return; } if (growerFields(id).length) { toast('Move or delete its fields first'); return; } del('growers', id); toast('Grower deleted'); go({ name: 'growers' }); },
   csv, backup, sample
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); if (!isBoss() && BOSS_ONLY.has(b.dataset.act)) { toast('Only Hoversten Crop Consulting can add or change fields and growers'); return; } acts[b.dataset.act]?.(b.dataset.id, b); });
+const closeGuides = () => { const gp = document.getElementById('guidePop'); if (gp && !gp.hidden) { gp.hidden = true; document.getElementById('n-guides')?.setAttribute('aria-expanded', 'false'); } };
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeGuides(); });
+document.addEventListener('click', e => { if (e.target.closest('#guidePop a')) setTimeout(closeGuides, 0); const gp = document.getElementById('guidePop'); if (gp && !gp.hidden && !e.target.closest('#guidePop, #n-guides')) { gp.hidden = true; document.getElementById('n-guides')?.setAttribute('aria-expanded', 'false'); } const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); if (!isBoss() && BOSS_ONLY.has(b.dataset.act)) { toast('Only Hoversten Crop Consulting can add or change fields and growers'); return; } acts[b.dataset.act]?.(b.dataset.id, b); });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('label[for][role=button]')) { e.preventDefault(); document.getElementById(e.target.htmlFor)?.click(); } });
 document.addEventListener('submit', e => {
   e.preventDefault();
