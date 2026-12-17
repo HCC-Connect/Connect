@@ -135,23 +135,25 @@ function guess(p){
 }
 
 /* ---- drawing ---- */
-function frame(pts){
+function frame(pts,P=50){
   let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const[x,y]of pts){a=Math.min(a,x);b=Math.max(b,x);c=Math.min(c,y);d=Math.max(d,y)}
   const lat0=(c+d)/2,k=kx(lat0);let w=(b-a)*k,h=(d-c)*KY;const min=250;
   if(w<min){const e=(min-w)/2/k;a-=e;b+=e;w=min}if(h<min){const e=(min-h)/2/KY;c-=e;d+=e;h=min}
-  const W=1000,H=Math.round(Math.min(900,Math.max(420,W*h/w))),P=50,s=Math.min((W-2*P)/w,(H-2*P)/h),ox=(W-w*s)/2,oy=(H-h*s)/2;
+  const W=1000,H=Math.round(Math.min(900,Math.max(420,W*h/w))),s=Math.min((W-2*P)/w,(H-2*P)/h),ox=(W-w*s)/2,oy=(H-h*s)/2;
   return{W,H,m:1/s,xy:([x,y])=>[ox+(x-a)*k*s,H-oy-(y-c)*KY*s],ll:(X,Y)=>[a+(X-ox)/s/k,c+(H-oy-Y)/s/KY]};
 }
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function svg(polys,pins=[],extra=[]){
-  const pts=[...polys.flat(2),...pins.map(p=>[+p.lng,+p.lat]),...extra];if(!pts.length)return null;
-  const F=frame(pts),f=n=>n.toFixed(1);
+function svg(polys,pins=[],extra=[],labels=[]){
+  const pts=[...polys.flat(2),...pins.map(p=>[+p.lng,+p.lat]),...extra,...labels.map(l=>[+l.lng,+l.lat])];if(!pts.length)return null;
+  const F=frame(pts,labels.length?95:50),f=n=>n.toFixed(1);
   const path=polys.map(p=>p.map(r=>'M'+r.map(c=>F.xy(c).map(f).join(' ')).join('L')+'Z').join('')).join('');
   const ft=[100,250,500,1000,1320,2640,5280].find(x=>x*0.3048/F.m>F.W/6)||5280,bar=ft*0.3048/F.m,lab=ft>=1320?(ft/5280)+' mi':ft+' ft';
   const step=bar;let grid='';for(let x=step;x<F.W;x+=step)grid+=`M${f(x)} 0V${F.H}`;for(let y=F.H-step;y>0;y-=step)grid+=`M0 ${f(y)}H${F.W}`;
   const pin=p=>{const[x,y]=F.xy([+p.lng,+p.lat]);return`<g${p.vid?` data-act="report" data-id="${E(p.vid)}" style="cursor:pointer"`:''}><title>${E(p.title||p.label||'Spot '+p.n)}</title><circle cx="${f(x)}" cy="${f(y)}" r="19" fill="${p.color||'#e6bf45'}" stroke="#1b1a0c" stroke-width="3"/><text x="${f(x)}" y="${f(y+7)}" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="20" fill="${p.color&&p.color!=='#e6bf45'?'#fff':'#1b1a0c'}">${E(p.n)}</text></g>`};
+  const nlab=l=>{let[x,y]=F.xy([+l.lng,+l.lat]);const t=String(l.text||''),w=Math.min(380,t.length*14+28);x=Math.max(w/2+4,Math.min(F.W-w/2-4,x));y=Math.max(24,Math.min(F.H-24,y));return`<g><rect x="${f(x-w/2)}" y="${f(y-21)}" width="${f(w)}" height="42" rx="9" fill="#ffffff" fill-opacity=".94" stroke="#55704a" stroke-width="2"/><text x="${f(x)}" y="${f(y+9)}" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="26" fill="#1b2116">${E(t.length>26?t.slice(0,25)+'…':t)}</text></g>`};
   return{F,html:`<svg viewBox="0 0 ${F.W} ${F.H}" xmlns="http://www.w3.org/2000/svg" class="map" role="img" aria-label="Field map"><rect width="${F.W}" height="${F.H}" fill="#eef2e6"/><path d="${grid}" stroke="#c9d3bd" stroke-width="1" fill="none"/>
   ${path?`<path d="${path}" fill="#3c7a4a" fill-opacity=".22" fill-rule="evenodd" stroke="#2f6b3c" stroke-width="4" stroke-linejoin="round"/>`:''}
+  ${labels.map(nlab).join('')}
   ${pins.map(pin).join('')}
   <g transform="translate(${F.W-50} 60)"><path d="M0-30L12 6 0 0-12 6Z" fill="#1f4d2b"/><text y="28" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="20" fill="#1f4d2b">N</text></g>
   <g transform="translate(30 ${F.H-30})"><rect x="-8" y="-30" width="${f(bar+16)}" height="40" fill="#eef2e6" fill-opacity=".85"/><path d="M0 0H${f(bar)}M0-8V0M${f(bar)}-8V0" stroke="#1b1a0c" stroke-width="3" fill="none"/><text x="${f(bar/2)}" y="-12" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-size="18" fill="#1b1a0c">${lab}</text></g></svg>`};

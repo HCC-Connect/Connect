@@ -159,45 +159,67 @@ export async function keepAwake(on) {
 }
 
 /* ---------- boundary drawing / driving ---------- */
-export function drawTool(map, { ring = [], onChange } = {}) {
-  let pts = ring.slice(), rec = false, offGps = null, markers = [];
+// Boundary drawing. A boundary is one or more parts (separate pieces of the field) and cut-outs
+// (areas inside a part that aren't farmed). One ring is edited at a time; taps add corners to it.
+const inRing = (pt, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+const ringMid = r => [r.reduce((t, p) => t + p[0], 0) / r.length, r.reduce((t, p) => t + p[1], 0) / r.length];
+export function drawTool(map, { rings: init = [], onChange } = {}) {
+  let rings = init.filter(r => r.pts?.length).map(r => ({ kind: r.kind === 'hole' ? 'hole' : 'part', pts: r.pts.slice() }));
+  if (!rings.length) rings = [{ kind: 'part', pts: [] }];
+  let cur = 0, rec = false, offGps = null, shapes = [], markers = [];
   const grp = L.layerGroup().addTo(map);
-  const line = L.polygon([], { color: '#e6bf45', weight: 4, fillOpacity: .18, interactive: false }).addTo(grp);
   const icon = L.divIcon({ className: '', html: '<div class="vtx"></div>', iconSize: [22, 22] });
-  const ll = () => pts.map(p => [p[1], p[0]]);
+  const ll = pts => pts.map(p => [p[1], p[0]]);
+  const style = (r, i) => r.kind === 'hole'
+    ? { color: '#ff7b6e', weight: i === cur ? 4 : 2, dashArray: '8 6', fillColor: '#ff7b6e', fillOpacity: .3, interactive: false }
+    : { color: '#e6bf45', weight: i === cur ? 4 : 2, fillOpacity: i === cur ? .18 : .1, interactive: false };
   function redraw() {
-    line.setLatLngs(ll());
-    markers.forEach(m => m.remove()); markers = [];
-    if (!rec && pts.length <= 300) markers = pts.map((p, i) => {
+    shapes.forEach(x => x.remove()); markers.forEach(m => m.remove());
+    shapes = rings.map((r, i) => L.polygon(ll(r.pts), style(r, i)).addTo(grp));
+    const r = rings[cur];
+    markers = !rec && r.pts.length <= 300 ? r.pts.map((p, i) => {
       const m = L.marker([p[1], p[0]], { icon, draggable: true }).addTo(grp);
-      m.on('drag', e => { const q = e.target.getLatLng(); pts[i] = [q.lng, q.lat]; line.setLatLngs(ll()); });
-      m.on('dragend', () => onChange?.(pts));
+      m.on('drag', e => { const q = e.target.getLatLng(); r.pts[i] = [q.lng, q.lat]; shapes[cur].setLatLngs(ll(r.pts)); });
+      m.on('dragend', () => onChange?.());
       return m;
-    });
-    onChange?.(pts);
+    }) : [];
+    onChange?.();
   }
-  const click = e => { if (!rec) { pts.push([e.latlng.lng, e.latlng.lat]); redraw(); } };
+  const click = e => { if (!rec) { rings[cur].pts.push([e.latlng.lng, e.latlng.lat]); redraw(); } };
   map.on('click', click);
+  const closed = pts => pts.length >= 3 ? window.Geo.clean([[[...pts, pts[0]]]]) : [];
+  // Each finished part, with the cut-outs whose middle lies inside it.
+  function build() {
+    const parts = rings.filter(r => r.kind === 'part' && r.pts.length >= 3), holes = rings.filter(r => r.kind === 'hole' && r.pts.length >= 3);
+    const polys = parts.map(r => [[...r.pts, r.pts[0]]]); let orphans = 0;
+    holes.forEach(h => { const k = parts.findIndex(p => inRing(ringMid(h.pts), p.pts)); if (k < 0) orphans++; else polys[k].push([...h.pts, h.pts[0]]); });
+    return { polys: polys.length ? window.Geo.clean(polys) : [], orphans };
+  }
   redraw();
   return {
-    get pts() { return pts; }, get recording() { return rec; },
-    undo() { pts.pop(); redraw(); },
-    clear() { pts = []; redraw(); },
-    addPoint(q) { pts.push(q); redraw(); },
+    get pts() { return rings[cur].pts; }, get recording() { return rec; },
+    get rings() { return rings; }, get cur() { return cur; },
+    acresOf: i => { const a = closed(rings[i].pts); return a.length ? window.Geo.acres(a) : 0; },
+    undo() { const r = rings[cur]; if (r.pts.length) r.pts.pop(); else if (rings.length > 1) { rings.splice(cur, 1); cur = rings.length - 1; } redraw(); },
+    clear() { rings[cur].pts = []; redraw(); },
+    addPoint(q) { rings[cur].pts.push(q); redraw(); },
+    newRing(kind) { const r = rings[cur]; if (!r.pts.length) r.kind = kind; else { rings.push({ kind, pts: [] }); cur = rings.length - 1; } redraw(); },
+    select(i) { if (rings[i]) { if (!rings[cur].pts.length && i !== cur && rings.length > 1) { rings.splice(cur, 1); if (i > cur) i--; } cur = i; redraw(); } },
+    remove(i) { rings.splice(i, 1); if (!rings.length) rings = [{ kind: 'part', pts: [] }]; cur = Math.min(cur, rings.length - 1); redraw(); },
     startRec() {
       rec = true; redraw(); keepAwake(true);
       offGps = gps.on(p => {
         if (!p || p.acc > 25) return;
-        const q = [p.lng, p.lat], last = pts.at(-1);
-        if (!last || dist(last, q) >= 3) { pts.push(q); line.setLatLngs(ll()); onChange?.(pts); }
+        const q = [p.lng, p.lat], pts = rings[cur].pts, last = pts.at(-1);
+        if (!last || dist(last, q) >= 3) { pts.push(q); shapes[cur]?.setLatLngs(ll(pts)); onChange?.(); }
       });
     },
     stopRec() {
       rec = false; offGps?.(); offGps = null; keepAwake(false);
-      if (pts.length > 3) { const c = window.Geo.clean([[[...pts, pts[0]]]]); if (c[0]?.[0]) pts = c[0][0].slice(0, -1); }
+      const r = rings[cur]; if (r.pts.length > 3) { const c = closed(r.pts); if (c[0]?.[0]) r.pts = c[0][0].slice(0, -1); }
       redraw();
     },
-    polys() { return pts.length >= 3 ? window.Geo.clean([[[...pts, pts[0]]]]) : []; },
+    build, polys() { return build().polys; },
     destroy() { map.off('click', click); offGps?.(); keepAwake(false); grp.remove(); }
   };
 }

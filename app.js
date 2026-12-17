@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17b'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17c'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -31,7 +31,9 @@ const CROPS = {
 };
 const CATS = ['Insect', 'Disease', 'Weed', 'Nutrient', 'Other'];
 // Crops and land around a field, by direction, for spray planning with the wind.
-const DIRS = [['N', 'North'], ['E', 'East'], ['S', 'South'], ['W', 'West']];
+// Eight sides for neighboring fields: key, name, and which way it lies (east, north).
+const DIR8 = [['N', 'North', 0, 1], ['NE', 'Northeast', 1, 1], ['E', 'East', 1, 0], ['SE', 'Southeast', 1, -1], ['S', 'South', 0, -1], ['SW', 'Southwest', -1, -1], ['W', 'West', -1, 0], ['NW', 'Northwest', -1, 1]];
+const dirName = k => DIR8.find(d => d[0] === k)?.[1] || k;
 const AROUND = ['Sugar beet', 'Sunflower', 'Soybean', 'Corn', 'Wheat', 'Barley', 'Canola', 'Dry beans', 'Potatoes', 'Alfalfa / hay', 'Pasture / grass', 'CRP', 'Fallow', 'Shelterbelt / trees', 'Farmstead / houses', 'Garden / orchard', 'Water / wetland', 'Road / ditch', 'Organic field'];
 const SEV = ['None', 'Low', 'Moderate', 'High'];
 const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
@@ -280,11 +282,16 @@ function drawPanel() {
   const el = document.getElementById('mpanel'); if (!el) return;
   const P = mapState.panel;
   if (mapState.draw) {
-    const f = fields.get(mapState.draw), pts = tool?.pts || [], ac = pts.length >= 3 ? Geo.acres(Geo.clean([[[...pts, pts[0]]]])) : 0, rec = tool?.recording;
+    const f = fields.get(mapState.draw), rings = tool?.rings || [], cur = tool?.cur || 0, r = rings[cur] || { kind: 'part', pts: [] }, rec = tool?.recording;
+    const { polys, orphans } = tool ? tool.build() : { polys: [], orphans: 0 }, total = polys.length ? Geo.acres(polys) : 0;
+    const nth = i => rings.slice(0, i + 1).filter(x => x.kind === rings[i].kind).length, name = i => `${rings[i].kind === 'hole' ? 'Cut-out' : 'Part'} ${nth(i)}`;
+    const hint = rec ? '<b style="color:var(--red)">● Recording</b> — drive or walk the edge. ' : r.kind === 'hole' ? 'Tap around the area that isn\'t farmed (slough, building site, trees). ' : 'Tap the corners on the map; drag a corner to adjust. ';
     el.innerHTML = `<div class="panel"><h3>${mapState.draw === 'new' ? 'New field boundary' : 'Boundary — ' + esc(f?.name || '')}</h3>
-      <p class="small" style="margin:4px 0 8px" id="dstat">${rec ? `<b style="color:var(--red)">● Recording</b> — drive or walk the edge. ` : 'Tap the corners on the map; drag a corner to adjust. '}${pts.length} points${ac ? ` · <b>${ac.toFixed(1)} ac</b>` : ''}</p>
-      <div class="row">${rec ? '<button class="btn sm warn" data-act="dRecStop">■ Stop recording</button>' : `<button class="btn sm" data-act="dUndo" ${pts.length ? '' : 'disabled'}>Undo</button><button class="btn sm" data-act="dGps">+ My position</button><button class="btn sm" data-act="dRec">● Record drive</button>${pts.length ? '<button class="btn sm" data-act="dClear">Clear</button>' : ''}`}
-      <span style="flex:1"></span><button class="btn sm" data-act="dCancel">Cancel</button><button class="btn sm go" data-act="dSave" ${pts.length >= 3 && !rec ? '' : 'disabled'}>Save boundary</button></div></div>`;
+      <p class="small" style="margin:4px 0 8px" id="dstat">${rings.length > 1 ? `<b>${name(cur)}:</b> ` : ''}${hint}${r.pts.length} points${total ? ` · <b>${total.toFixed(1)} ac</b> farmed` : ''}${orphans ? ` · <span style="color:var(--red)">${orphans} cut-out${orphans > 1 ? 's are' : ' is'} outside every part and won't count</span>` : ''}</p>
+      ${rings.length > 1 ? `<div class="row" style="margin-bottom:8px">${rings.map((x, i) => `<span class="ringchip ${x.kind} ${i === cur ? 'on' : ''}"><button class="btn sm" data-act="dRing" data-id="${i}">${name(i)}${x.pts.length >= 3 ? ` · ${tool.acresOf(i).toFixed(1)} ac` : ''}</button><button class="btn sm warn" data-act="dRingDel" data-id="${i}" aria-label="Remove ${name(i)}">×</button></span>`).join('')}</div>` : ''}
+      <div class="row">${rec ? '<button class="btn sm warn" data-act="dRecStop">■ Stop recording</button>' : `<button class="btn sm" data-act="dUndo" ${r.pts.length || rings.length > 1 ? '' : 'disabled'}>Undo</button><button class="btn sm" data-act="dGps">+ My position</button><button class="btn sm" data-act="dRec">● Record drive</button>${r.pts.length ? '<button class="btn sm" data-act="dClear">Clear</button>' : ''}
+        <button class="btn sm" data-act="dPart">+ Add a part</button><button class="btn sm" data-act="dHole">✂ Cut out an area</button>`}
+      <span style="flex:1"></span><button class="btn sm" data-act="dCancel">Cancel</button><button class="btn sm go" data-act="dSave" ${polys.length && !rec ? '' : 'disabled'}>Save boundary</button></div></div>`;
     return;
   }
   if (mapState.saving) {
@@ -308,10 +315,10 @@ function drawPanel() {
 }
 function startDraw() {
   const f = mapState.draw === 'new' ? null : fields.get(mapState.draw);
-  const p = f ? geomOf(f) : [];
-  if (p.length > 1 || p[0]?.length > 1) toast('This boundary has several parts or holes — drawing here replaces it with one outline.');
-  const ring = p[0]?.[0] ? p[0][0].slice(0, -1) : [];
-  tool = M.drawTool(big, { ring, onChange: () => { const s = document.getElementById('dstat'); if (s) { const pts = tool?.pts || []; const ac = pts.length >= 3 ? Geo.acres(Geo.clean([[[...pts, pts[0]]]])) : 0; s.innerHTML = `${tool?.recording ? '<b style="color:var(--red)">● Recording</b> — drive or walk the edge. ' : 'Tap the corners on the map; drag a corner to adjust. '}${pts.length} points${ac ? ` · <b>${ac.toFixed(1)} ac</b>` : ''}`; const sv = document.querySelector('[data-act=dSave]'); if (sv) sv.disabled = !(pts.length >= 3 && !tool.recording); const u = document.querySelector('[data-act=dUndo]'); if (u) u.disabled = !pts.length; } } });
+  // Each part of the saved boundary, and each cut-out inside it, comes back as its own ring to edit.
+  const rings = (f ? geomOf(f) : []).flatMap(p => p.map((r, i) => ({ kind: i ? 'hole' : 'part', pts: r.slice(0, -1) })));
+  tool = null;
+  tool = M.drawTool(big, { rings, onChange: () => { if (tool) drawPanel(); } });
   drawPanel();
 }
 function offlineOptions() {
@@ -487,7 +494,12 @@ function visitForm() {
     const old = view.vid ? visits.get(view.vid) : null;
     draft = old ? JSON.parse(JSON.stringify(old)) : { id: uid(), fieldId: view.id || nearestField() || filter.lastField || [...fields.keys()][0], date: today(), obs: [{ cat: 'Insect', sev: 'None' }], photos: [], pins: [], action: 'none' };
     draft.pins = draft.pins || []; draft.photos = draft.photos || [];
-    if (!draft.nbrs) { const prev = fieldVisits(draft.fieldId, yearOf(draft.date)).find(v => v.id !== draft.id && Object.values(v.nbrs || {}).some(x => x.crop)); draft.nbrs = prev ? Object.fromEntries(Object.entries(prev.nbrs).map(([k, x]) => [k, { crop: x.crop || '' }])) : {}; }
+    // Neighbors: older visits kept one per side; carry crops and places over from the last visit this season.
+    if (!Array.isArray(draft.nb)) {
+      if (draft.nbrs && Object.keys(draft.nbrs).length) draft.nb = nbList(draft).map(x => ({ ...x, id: uid() }));
+      else { const prev = fieldVisits(draft.fieldId, yearOf(draft.date)).find(v => v.id !== draft.id && nbList(v).some(x => x.crop)); draft.nb = prev ? nbList(prev).filter(x => x.crop).map(x => ({ id: uid(), dir: x.dir, crop: x.crop, note: '', lat: x.lat, lng: x.lng })) : []; }
+      delete draft.nbrs;
+    }
   }
   const d = draft, f = fields.get(d.fieldId) || {}, crop = cropOf(f, yearOf(d.date)) || 'other', st = (CROPS[crop] || CROPS.other).stages;
   after = bindVisit;
@@ -506,12 +518,11 @@ function visitForm() {
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
     <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
     <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
-  <div class="sec"><h2>Surrounding fields</h2><p class="small muted" style="margin:0 0 8px">What's next to this field on each side, for spray planning with the wind. Crops carry over from your last visit this season. Comments stay internal (left off grower and printed reports)${isBoss() ? "; tick Journal to also save one to this field's journal" : ''}.</p>
+  <div class="sec"><h2>Surrounding fields</h2><p class="small muted" style="margin:0 0 8px">What's around this field, for spray planning with the wind. Tap the map where a neighboring field is and type its crop; the side (N, NE, E…) fills in by itself. Add as many on one side as there are. Drag a label to move it. Crops carry over from your last visit this season. Comments stay internal (left off grower and printed reports)${isBoss() ? "; tick Journal to also save one to this field's journal" : ''}.</p>
+    <div id="nmap" class="lmap" style="height:360px"></div>
+    <div class="row" style="margin:8px 0 2px"><span class="small muted">Or add by side:</span>${DIR8.map(([k, l]) => `<button type="button" class="btn sm" data-act="nbAdd" data-id="${k}" aria-label="Add a field to the ${l.toLowerCase()}">+ ${k}</button>`).join('')}</div>
     <datalist id="aroundList">${AROUND.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
-    ${DIRS.map(([k, l]) => { const x = d.nbrs?.[k] || {}; return `<div class="nbr" data-dir="${k}"><b style="align-self:center">${l}</b>
-      <input class="n-crop" list="aroundList" value="${esc(x.crop || '')}" placeholder="Crop or land use" aria-label="${l} crop">
-      <input class="n-note" value="${esc(x.note || '')}" placeholder="Comment, e.g. Cercospora heavy" aria-label="${l} comment">
-      ${isBoss() ? `<label class="chk"><input type="checkbox" class="n-j" ${x.j ? 'checked' : ''}> Journal</label>` : '<span></span>'}</div>`; }).join('')}</div>
+    <div id="nbRows"></div></div>
   <div class="sec"><h2>Photos</h2>${fileBtn('v_photo', '📷 Add photos')}<span id="upmsg" class="small muted"></span>
     <div class="thumbs" id="thumbs">${d.photos.map(thumb).join('')}</div></div>
   <div class="sec"><h2>Recommendation</h2><div class="grid" style="margin-bottom:10px">
@@ -548,7 +559,7 @@ function readVisit() {
   Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: g('v_scout'), stand: g('v_stand'), cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), rec: g('v_rec'), notes: g('v_notes') });
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
-  const nb = {}; document.querySelectorAll('[data-dir]').forEach(r => { const c = r.querySelector('.n-crop').value.trim(), n = r.querySelector('.n-note').value.trim(), j = !!r.querySelector('.n-j')?.checked; if (c || n) nb[r.dataset.dir] = { crop: c, note: n, j }; }); if (document.querySelector('[data-dir]')) draft.nbrs = nb;
+  readNb();
 }
 let vmap = null, pinLayer = null;
 function bindVisit() {
@@ -570,6 +581,53 @@ function bindVisit() {
   pinLayer = L.layerGroup().addTo(vmap);
   vmap.on('click', e => addPin(e.latlng.lat, e.latlng.lng, ''));
   drawPins();
+  const nel = document.getElementById('nmap');
+  if (nel) {
+    nmap = M.makeMap(nel); maps.push(nmap); cleanups.push(() => { nmap = null; nbLayer = null; });
+    if (polys.length) L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .06, interactive: false }).addTo(nmap);
+    nbLayer = L.layerGroup().addTo(nmap);
+    const fr = fieldFrame(f);
+    if (fr) nmap.fitBounds([...M.toLL(polys).flat(2), ...['NE', 'SW', 'NW', 'SE'].map(k => { const q = spotFor(f, k); return [q.lat, q.lng]; }), ...draft.nb.filter(x => x.lat != null).map(x => [x.lat, x.lng])], { padding: [10, 10] });
+    else if (M.gps.pos) nmap.setView([M.gps.pos.lat, M.gps.pos.lng], 15);
+    else nmap.setView([CFG.startView.lat, CFG.startView.lng], CFG.startView.zoom);
+    nmap.on('click', e => addNb(dirAt(fields.get(draft.fieldId) || {}, e.latlng.lat, e.latlng.lng), e.latlng.lat, e.latlng.lng));
+    const box = document.getElementById('nbRows');
+    box.addEventListener('change', e => {
+      const r = e.target.closest('[data-nid]'); if (!r) return; readNb();
+      if (e.target.classList.contains('n-dir')) { const x = draft.nb.find(n => n.id === r.dataset.nid); if (x) Object.assign(x, spotFor(fields.get(draft.fieldId) || {}, x.dir, draft.nb.filter(n => n.dir === x.dir && n !== x).length)); }
+      drawNbMarkers();
+    });
+    box.addEventListener('input', e => { if (e.target.classList.contains('n-crop') || e.target.classList.contains('n-note')) { readNb(); drawNbMarkers(); } });
+  }
+  drawNbMarkers(); nbRows();
+}
+/* ---------- surrounding fields on the visit form ---------- */
+let nmap = null, nbLayer = null;
+function readNb() {
+  if (!draft?.nb) return;
+  document.querySelectorAll('#nbRows [data-nid]').forEach(r => { const x = draft.nb.find(n => n.id === r.dataset.nid); if (!x) return;
+    Object.assign(x, { dir: r.querySelector('.n-dir').value, crop: r.querySelector('.n-crop').value.trim(), note: r.querySelector('.n-note').value.trim(), j: !!r.querySelector('.n-j')?.checked }); });
+}
+function nbRows() {
+  const el = document.getElementById('nbRows'); if (!el) return;
+  el.innerHTML = nbSorted(draft.nb).map(x => `<div class="nbr" data-nid="${esc(x.id)}">
+      <select class="n-dir" aria-label="Side">${DIR8.map(([k, l]) => `<option value="${k}" ${k === x.dir ? 'selected' : ''}>${k} · ${l}</option>`).join('')}</select>
+      <input class="n-crop" list="aroundList" value="${esc(x.crop || '')}" placeholder="Crop or land use" aria-label="${dirName(x.dir)} crop">
+      <input class="n-note" value="${esc(x.note || '')}" placeholder="Comment, e.g. Cercospora heavy" aria-label="${dirName(x.dir)} comment">
+      ${isBoss() ? `<label class="chk"><input type="checkbox" class="n-j" ${x.j ? 'checked' : ''}> Journal</label>` : '<span></span>'}
+      <button type="button" class="btn sm warn" data-act="nbDel" data-id="${esc(x.id)}" aria-label="Remove">×</button></div>`).join('') || '<p class="small muted" style="margin:6px 0 0">No neighboring fields yet.</p>';
+}
+function drawNbMarkers() {
+  if (!nbLayer) return; nbLayer.clearLayers();
+  const f = fields.get(draft.fieldId) || {};
+  draft.nb.filter(x => x.lat != null).forEach(x => L.marker([x.lat, x.lng], { icon: nbIcon(x, true, true), draggable: true })
+    .on('dragend', e => { readNb(); const q = e.target.getLatLng(); x.lat = +q.lat.toFixed(6); x.lng = +q.lng.toFixed(6); x.dir = dirAt(f, x.lat, x.lng); nbRows(); drawNbMarkers(); }).addTo(nbLayer));
+}
+function addNb(dir, lat, lng) {
+  readNb();
+  const f = fields.get(draft.fieldId) || {}, x = { id: uid(), dir, crop: '', note: '', ...(lat != null ? { lat: +(+lat).toFixed(6), lng: +(+lng).toFixed(6) } : spotFor(f, dir, draft.nb.filter(n => n.dir === dir).length)) };
+  draft.nb.push(x); drawNbMarkers(); nbRows();
+  document.querySelector(`[data-nid="${x.id}"] .n-crop`)?.focus({ preventScroll: true });
 }
 function drawPins() {
   if (!pinLayer) return; pinLayer.clearLayers();
@@ -613,6 +671,7 @@ function saveVisit() {
   readVisit();
   if (!fields.get(draft.fieldId)) { toast('Pick a field'); return; }
   draft.obs = draft.obs.filter(o => o.issue || o.meas || o.note);
+  draft.nb = (draft.nb || []).filter(x => x.crop || x.note);
   draft.updated = new Date().toISOString(); draft.growerId = fields.get(draft.fieldId)?.growerId || '';
   try { localStorage.setItem('fs:scout', draft.scout); } catch {}
   filter.lastField = draft.fieldId;
@@ -626,7 +685,7 @@ function saveVisit() {
     put('notes', n); draft.journalNoteId = n.id;
   } else if (jn) { del('notes', jn.id); delete draft.journalNoteId; }
   // Ticked neighbor comments go to the field journal as one note linked to this visit.
-  const nj = !boss ? [] : DIRS.filter(([k]) => draft.nbrs?.[k]?.j && draft.nbrs[k].note).map(([k, l]) => `${l}${draft.nbrs[k].crop ? ' (' + draft.nbrs[k].crop + ')' : ''}: ${draft.nbrs[k].note}`);
+  const nj = !boss ? [] : nbSorted((draft.nb || []).filter(x => x.j && x.note)).map(x => `${dirName(x.dir)}${x.crop ? ' (' + x.crop + ')' : ''}: ${x.note}`);
   const old = draft.nbrNoteId ? notes.get(draft.nbrNoteId) : null;
   if (!boss) {} else if (nj.length) { const n = { ...(old || { id: uid(), kind: 'field', created: new Date().toISOString(), by: draft.scout || user?.email || '' }), fieldId: draft.fieldId, growerId: draft.growerId, visitId: draft.id, title: 'Neighboring fields', text: 'Neighboring fields — ' + nj.join('; '), date: draft.date, season: yearOf(draft.date), updated: new Date().toISOString() }; put('notes', n); draft.nbrNoteId = n.id; }
   else if (old) { del('notes', old.id); delete draft.nbrNoteId; }
@@ -634,9 +693,46 @@ function saveVisit() {
 }
 
 /* ---------- Report ---------- */
+/* ---------- neighboring fields: where they lie around a field ---------- */
+const KYm = 110540, KXm = lat => 111320 * Math.cos(lat * Math.PI / 180);
+function fieldFrame(f) {
+  const polys = geomOf(f); let w, s, e, n;
+  if (polys.length) [w, s, e, n] = M.bboxOf(polys);
+  else { const c = locOf(f); if (!c) return null; [w, s, e, n] = [c.lng - .002, c.lat - .0014, c.lng + .002, c.lat + .0014]; }
+  const cy = (s + n) / 2, kx = KXm(cy);
+  return { cx: (w + e) / 2, cy, kx, hw: (e - w) / 2 * kx, hh: (n - s) / 2 * KYm };
+}
+// Which of the 8 sides a spot lies on, seen from the middle of the field.
+function dirAt(f, lat, lng) {
+  const F = fieldFrame(f); if (!F) return 'N';
+  const b = (Math.atan2((lng - F.cx) * F.kx, (lat - F.cy) * KYm) * 180 / Math.PI + 360) % 360;
+  return DIR8[Math.round(b / 45) % 8][0];
+}
+// A sensible spot for the k-th neighbor on a side, just outside the field.
+function spotFor(f, dir, k = 0) {
+  const F = fieldFrame(f); if (!F) return {};
+  const [, , dx, dy] = DIR8.find(d => d[0] === dir) || DIR8[0], gap = Math.max(90, .45 * Math.max(F.hw, F.hh)), s = k ? (k % 2 ? 1 : -1) * Math.ceil(k / 2) : 0;
+  let x = dx * (F.hw + gap), y = dy * (F.hh + gap);
+  if (!dx) x += s * Math.max(160, .6 * F.hw); else if (!dy) y += s * Math.max(110, .45 * F.hh); else { x += dx * Math.abs(s) * gap * .8; y += dy * Math.abs(s) * gap * .8; }
+  return { lat: +(F.cy + y / KYm).toFixed(6), lng: +(F.cx + x / F.kx).toFixed(6) };
+}
+// A visit's neighboring fields as a list, each with a place on the map. Older visits kept one per side (N, E, S, W).
+function nbList(v) {
+  const f = fields.get(v.fieldId) || {};
+  const list = Array.isArray(v.nb) ? v.nb.map(x => ({ ...x })) : DIR8.filter(([k]) => v.nbrs?.[k] && (v.nbrs[k].crop || v.nbrs[k].note)).map(([k]) => ({ id: 'old' + k, dir: k, crop: v.nbrs[k].crop || '', note: v.nbrs[k].note || '', j: !!v.nbrs[k].j }));
+  const seen = {};
+  list.forEach(x => { const k = seen[x.dir] = (seen[x.dir] ?? -1) + 1; if (x.lat == null) Object.assign(x, spotFor(f, x.dir, k)); });
+  return list;
+}
+const nbSorted = list => [...list].sort((a, b) => DIR8.findIndex(d => d[0] === a.dir) - DIR8.findIndex(d => d[0] === b.dir));
+const nbIcon = (x, showNote, editing) => L.divIcon({ className: 'nbr-lbl' + (editing ? ' edit' : ''), html: `<span><b>${esc(x.crop || (editing ? 'Crop?' : '—'))}</b>${showNote && x.note ? `<i>${esc(x.note)}</i>` : ''}</span>`, iconSize: [0, 0] });
+
 function reportBody(v, img = id => '', liveMap = false) {
   const f = fields.get(v.fieldId) || {}, obs = (v.obs || []).filter(o => o.issue || o.meas), pins = v.pins || [];
-  const svg = pins.length && !liveMap ? Geo.svg(geomOf(f), pins) : null;
+  // The field map: boundary, trouble spots and the crops around it. Comments on neighbors stay internal (staff, in the app).
+  const nb = nbList(v), staffLive = liveMap && staff(), nbShow = nbSorted(nb.filter(x => x.crop || (staffLive && x.note))), nbNotes = staffLive && nb.some(x => x.note);
+  const polys = geomOf(f), labels = nb.filter(x => x.lat != null && x.crop).map(x => ({ lat: x.lat, lng: x.lng, text: x.crop }));
+  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels)?.html || '' : '';
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
   <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
@@ -644,10 +740,10 @@ function reportBody(v, img = id => '', liveMap = false) {
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
-  ${pins.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Trouble spots</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${Geo.svg(geomOf(f), pins)?.html || ''}</div>` : svg?.html || ''}
-  <table style="margin-top:8px"><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
-  ${DIRS.some(([k]) => v.nbrs?.[k]?.crop || (liveMap && staff() && v.nbrs?.[k]?.note)) ? `<h3 style="font-size:22px;margin:18px 0 6px">Surrounding fields</h3>
-  <table><thead><tr><th>Side</th><th>Crop / land use</th>${liveMap && staff() && DIRS.some(([k]) => v.nbrs?.[k]?.note) ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${DIRS.filter(([k]) => v.nbrs?.[k]?.crop || (liveMap && staff() && v.nbrs?.[k]?.note)).map(([k, l]) => `<tr><td>${l}</td><td>${esc(v.nbrs[k].crop || '—')}</td>${liveMap && staff() && DIRS.some(([q]) => v.nbrs?.[q]?.note) ? `<td class="no-print">${esc(v.nbrs[k].note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
+  ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
+  ${pins.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Trouble spots</h3><table><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
+  ${nbShow.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
+  <table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3><p style="white-space:pre-wrap;margin:0">${esc(v.rec || 'Continue regular scouting.')}</p>
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
@@ -656,9 +752,10 @@ function report() {
   after = () => {
     const el = document.getElementById('rmap'); if (!el) return;
     const f = fields.get(v.fieldId) || {}, m = M.makeMap(el); maps.push(m);
-    const polys = geomOf(f), b = v.pins.map(p => [p.lat, p.lng]);
+    const polys = geomOf(f), pins = v.pins || [], b = pins.map(p => [p.lat, p.lng]), S = staff();
     if (polys.length) { L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .06, interactive: false }).addTo(m); b.push(...M.toLL(polys).flat(2)); }
-    v.pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n) }).bindTooltip(esc(p.label || 'Spot ' + p.n)).addTo(m));
+    nbList(v).filter(x => x.lat != null && (x.crop || (S && x.note))).forEach(x => { L.marker([x.lat, x.lng], { icon: nbIcon(x, S), interactive: false, keyboard: false }).addTo(m); b.push([x.lat, x.lng]); });
+    pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n) }).bindTooltip(esc(p.label || 'Spot ' + p.n)).addTo(m));
     m.fitBounds(b, { padding: [24, 24], maxZoom: 18 });
   };
   if (!staff()) return `<div class="row" style="margin-bottom:14px"><button class="btn" data-act="field" data-id="${esc(v.fieldId)}">← ${esc(fname(v.fieldId))}</button><span style="flex:1"></span><button class="btn" data-act="copy" data-id="${esc(v.id)}">Copy as text</button><button class="btn" data-act="printRep">Print</button><button class="btn go" data-act="shareRep" data-id="${esc(v.id)}">Share report</button></div><div class="rep">${reportBody(v, undefined, true)}</div>`;
@@ -675,7 +772,7 @@ function reportText(v) {
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
   if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
-  const sc = DIRS.filter(([k]) => v.nbrs?.[k]?.crop).map(([k, l]) => `${l}: ${v.nbrs[k].crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
+  const sc = nbSorted(nbList(v).filter(x => x.crop)).map(x => `${x.dir}: ${x.crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
   L2.push('', 'Recommendation:', v.rec || 'Continue regular scouting.');
   if (v.followUp) L2.push('', `Next check: ${fmt(v.followUp)}`);
   if (v.scout) L2.push('', `— ${v.scout}`);
@@ -816,7 +913,7 @@ async function csv() {
   const rows = [['Date', 'Grower', 'Farm', 'Field', 'Legal', 'Crop', 'Acres', 'Stage', 'Scout', 'Stand', 'Type', 'Issue', 'Severity', 'Measure', 'At threshold', 'Obs note', 'Status', 'Follow-up', 'Trouble spots', 'Surrounding', 'Recommendation']];
   [...visits.values()].sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach(v => {
     const f = fields.get(v.fieldId) || {}, base = [v.date, f.grower, f.farm, f.name, legalFull(f), cropLabel(cropOf(f, yearOf(v.date))), f.acres, v.stage, v.scout, v.stand];
-    const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), DIRS.filter(([k]) => v.nbrs?.[k]?.crop).map(([k]) => `${k}: ${v.nbrs[k].crop}`).join('; '), v.rec];
+    const tail = [ACT[v.action || 'none'], v.followUp, (v.pins || []).map(p => `${p.n}: ${p.label || ''} (${p.lat}, ${p.lng})`).join('; '), nbSorted(nbList(v).filter(x => x.crop)).map(x => `${x.dir}: ${x.crop}`).join('; '), v.rec];
     ((v.obs || []).length ? v.obs : [{}]).forEach(o => rows.push([...base, o.cat, o.issue, o.sev, o.meas, o.thr ? 'Yes' : '', o.note, ...tail]));
   });
   await shareFile(`Scouting visits ${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
@@ -1071,12 +1168,15 @@ const acts = {
   offStop: () => mapState.saving?.ctl?.abort(),
   offClose: () => { mapState.saving?.ctl?.abort(); mapState.saving = null; drawPanel(); },
   dUndo: () => { tool.undo(); drawPanel(); }, dClear: () => { tool.clear(); drawPanel(); },
+  dPart: () => { tool.newRing('part'); toast('New part — tap its corners on the map'); }, dHole: () => { tool.newRing('hole'); toast('Cut-out — tap around the area that isn\'t farmed'); },
+  dRing: i => tool.select(+i), dRingDel: i => { if (armed !== 'R' + i) { armed = 'R' + i; const b = document.querySelector(`[data-act=dRingDel][data-id="${i}"]`); if (b) b.textContent = 'Tap again'; return; } armed = null; tool.remove(+i); },
   dGps: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { const p = await M.gps.once(); tool.addPoint([p.lng, p.lat]); drawPanel(); big.panTo([p.lat, p.lng]); toast(`Point added (±${Math.round(p.acc)} m)`); } catch (e) { toast(M.gpsError(e)); } },
   dRec: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { await M.gps.once(); tool.startRec(); drawPanel(); toast('Recording — drive the field edge. Keep this screen open.'); } catch (e) { toast(M.gpsError(e)); } },
   dRecStop: () => { tool.stopRec(); drawPanel(); },
   dCancel: () => { const d = mapState.draw; mapState.draw = null; if (d && d !== 'new' && fields.has(d)) go({ name: 'field', id: d }); else render(); },
   dSave: () => {
-    const polys = tool.polys(); if (!polys.length) { toast('Add at least 3 corners'); return; }
+    const { polys, orphans } = tool.build(); if (!polys.length) { toast('Add at least 3 corners'); return; }
+    if (orphans) toast(`${orphans} cut-out${orphans > 1 ? 's were' : ' was'} outside the field and left off`);
     const d = mapState.draw; mapState.draw = null;
     if (d === 'new') go({ name: 'fieldForm', geom: polys });
     else { setBoundary(d, polys); go({ name: 'field', id: d }); }
@@ -1084,6 +1184,7 @@ const acts = {
   /* visit */
   addObs: () => { readVisit(); draft.obs.push({ cat: 'Insect', sev: 'None' }); const crop = (cropOf(fields.get(draft.fieldId), yearOf(draft.date)) || 'other'); document.getElementById('obsList').insertAdjacentHTML('beforeend', obsRow(draft.obs.at(-1), draft.obs.length - 1, crop)); },
   rmObs: i => { readVisit(); draft.obs.splice(+i, 1); render(); },
+  nbAdd: k => addNb(k), nbDel: id => { readNb(); draft.nb = draft.nb.filter(x => x.id !== id); drawNbMarkers(); nbRows(); },
   rmPin: n => { readPins(); draft.pins = draft.pins.filter(p => p.n !== +n); drawPins(); },
   pinHere: async (_, b) => { b.textContent = 'Getting GPS fix…'; try { const p = await M.gps.once(); addPin(p.lat, p.lng, '', p.acc); vmap?.setView([p.lat, p.lng], Math.max(vmap.getZoom(), 17)); toast(`Spot pinned (±${Math.round(p.acc)} m)`); } catch (e) { toast(M.gpsError(e)); } b.textContent = "📍 Pin where I'm standing"; },
   rmPhoto: (id, b) => { draft.photos = draft.photos.filter(p => p !== id); b.closest('figure').remove(); store.delPhoto(id); },
