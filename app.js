@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-16n'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17b'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -73,6 +73,8 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
+// Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
+const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -105,7 +107,7 @@ const legalShort = f => { const x = legalLines(f); return x.custom || x.trs; };
 const legalFull = f => { const x = legalLines(f); return x.custom || [x.trs, x.dash, x.civil].filter(Boolean).join(' · '); };
 const legalBusy = new Set();
 async function ensureLegal(f) {
-  if (!f || !staff() || !navigator.onLine || legalBusy.has(f.id)) return;
+  if (!f || !isBoss() || !navigator.onLine || legalBusy.has(f.id)) return;
   const c = locOf(f); if (!c) return;
   const ll = `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`;
   if (f.legal && f.legal.ll === ll) return;
@@ -149,6 +151,7 @@ function draw() {
   const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm } : { reports: reportsView, map: mapView, home, field, report, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
+  if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
   after();
   hydratePhotos();
 }
@@ -327,6 +330,7 @@ function home() {
   const everything = [...fields.values()], nPast = everything.filter(f => !isCurrent(f)).length;
   const all = everything.filter(f => filter.past || isCurrent(f));
   if (!everything.length && !staff()) return `<div class="empty"><h2>Welcome to HCC Connect</h2><p class="muted">Your fields will appear here once Hoversten Crop Consulting has set them up for you.</p></div>`;
+  if (!everything.length && !isBoss()) return `<div class="empty"><h2>No fields yet</h2><p class="muted">Fields show up here once Hoversten Crop Consulting adds them.</p></div>`;
   if (!everything.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="sample">Try sample data</button></div></div>`;
   const t = today(), wk = addDays(t, -7), vs = [...visits.values()];
   const need = all.filter(f => statusOf(f.id) === 'treat').length, due = vs.filter(v => v.followUp && !v.followDone && v.followUp <= t).length;
@@ -498,7 +502,7 @@ function visitForm() {
     <div><label for="v_stand">Stand (plants/acre)</label><input id="v_stand" inputmode="numeric" value="${esc(d.stand || '')}"></div>
     <div><label for="v_cond">Conditions</label><input id="v_cond" placeholder="e.g. 78°F, dry, light wind" value="${esc(d.cond || '')}"></div>
   </div></div>
-  <div class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Observations</h2><button class="btn sm" type="button" data-act="addObs">+ Add observation</button></div><div id="obsList">${d.obs.map((o, i) => obsRow(o, i, crop)).join('')}</div></div>
+  <div class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Observations</h2><button class="btn sm" type="button" data-act="addObs">+ Add observation</button></div><div class="row no-print" style="margin:8px 0 4px"><span class="small muted">NDSU guides:</span>${guideLinks(3)}</div><div id="obsList">${d.obs.map((o, i) => obsRow(o, i, crop)).join('')}</div></div>
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
     <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
     <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
@@ -749,6 +753,16 @@ function follow() {
     <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>`;
 }
 
+/* ---------- NDSU pest guides (the publication pages always carry the current year's edition) ---------- */
+const GUIDES = [
+  ['Weed Control Guide (W253)', 'https://www.ndsu.edu/agriculture/extension/publications/north-dakota-weed-control-guide'],
+  ['Insect Management Guide (E1143)', 'https://www.ndsu.edu/agriculture/extension/publications/north-dakota-field-crop-insect-management-guide'],
+  ['Plant Disease Management Guide (PP622)', 'https://www.ndsu.edu/agriculture/extension/publications/north-dakota-field-crop-plant-disease-management-guide'],
+  ['Herbicide Chart (W1947)', 'https://www.ndsu.edu/agriculture/extension/publications/north-dakota-herbicide-chart'],
+  ['Crop & Pest Report', 'https://www.ndsu.edu/agriculture/ag-hub/ag-topics/crop-production/crop-pest-report'],
+];
+const guideLinks = (n = GUIDES.length) => GUIDES.slice(0, n).map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener" class="btn sm">${esc(l)} ↗</a>`).join('');
+
 /* ---------- Settings ---------- */
 function settings() {
   after = async () => { const i = await M.cacheInfo(), el = document.getElementById('cinfo'); if (el) el.textContent = `${i.tiles.toLocaleString()} map tiles saved · ${(i.used / 1e6).toFixed(0)} MB used on this device${i.quota ? ` of ${(i.quota / 1e9).toFixed(1)} GB available` : ''}`; };
@@ -761,6 +775,7 @@ function settings() {
     <p class="small" id="syncmsg">${pendingCols.size ? 'Some changes are waiting for signal to sync.' : navigator.onLine ? 'Everything is synced.' : 'Offline — changes are saved here and will sync later.'}</p>
     <div class="row"><button class="btn" data-act="syncNow">Check sync</button><button class="btn" data-act="signOut">Sign out</button></div>` :
     `<p style="margin-top:0"><b>This device only.</b> Data is saved on this device and doesn't sync. To sync between devices, add your Firebase settings to <code>config.js</code> (see the setup guide).</p>`}</div>
+  <div class="sec"><h2>NDSU pest guides</h2><p class="small muted" style="margin-top:0">Each link opens NDSU's page for the guide, which always has the current year's edition. They're also on every scouting visit, under Observations.</p><div class="row">${guideLinks()}</div></div>
   ${cloud && owner && [...requests.values()].some(r => r.status === 'pending') ? `<div class="sec" style="border-color:var(--straw)"><h2>Access requests</h2><p class="small" style="margin-top:0">These people signed up and asked for access. Approve them as a scout or as one of your growers, or decline.</p>
     <div class="list">${[...requests.values()].filter(r => r.status === 'pending').sort((a, b) => (a.at || '').localeCompare(b.at || '')).map(r => `<div class="item" style="grid-template-columns:minmax(0,1fr)"><div><b>${esc(r.name || r.id)}</b> <span class="small muted">${esc(r.id)}${r.farm ? ' · ' + esc(r.farm) : ''} · says they're a ${r.kind === 'scout' ? 'scout / employee' : 'grower'} · ${fmt((r.at || '').slice(0, 10))}</span></div>
       <div class="row"><select class="rq-type" data-id="${esc(r.id)}" style="width:auto;flex:1 1 220px" aria-label="Approve as"><option value="scout" ${r.kind === 'scout' ? 'selected' : ''}>Approve as scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${r.kind !== 'scout' && (g.name || '').toLowerCase() === (r.farm || '').toLowerCase() ? 'selected' : ''}>Approve as grower: ${esc(g.name)}</option>`).join('')}</select>
@@ -1007,7 +1022,7 @@ function saveGrower() {
    so growers' HCC Connect access works. Runs once the server copy has loaded. */
 let migrated = false;
 function migrate() {
-  if (migrated || !staff() || !['fields', 'visits', 'growers'].every(c => loaded[c] && fromServer[c])) return;
+  if (migrated || !isBoss() || !['fields', 'visits', 'growers'].every(c => loaded[c] && fromServer[c])) return;
   migrated = true;
   setTimeout(fillLegal, 3000);
   fields.forEach(f => {
@@ -1117,7 +1132,7 @@ const acts = {
   delGrower: id => { if (armed !== 'g' + id) { armed = 'g' + id; render(); return; } if (growerFields(id).length) { toast('Move or delete its fields first'); return; } del('growers', id); toast('Grower deleted'); go({ name: 'growers' }); },
   csv, backup, sample
 };
-document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); acts[b.dataset.act]?.(b.dataset.id, b); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); if (!isBoss() && BOSS_ONLY.has(b.dataset.act)) { toast('Only Hoversten Crop Consulting can add or change fields and growers'); return; } acts[b.dataset.act]?.(b.dataset.id, b); });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('label[for][role=button]')) { e.preventDefault(); document.getElementById(e.target.htmlFor)?.click(); } });
 document.addEventListener('submit', e => {
   e.preventDefault();

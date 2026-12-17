@@ -46,15 +46,63 @@ export function setLayer(map, kind) {
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
   if (kind === 'topo') map._fsLayers.push(overlay('transportation', '', 6).addTo(map), overlay('geonames', 'show:1,2,3', 6).addTo(map));
-  // Counties, townships and sections (any imagery), one level of detail at a time:
-  //   zoom 7-10  counties: lines and names (USGS)
-  //   zoom 11-13 townships: survey township lines with T-R labels (BLM), civil township names and county lines (USGS)
-  //   zoom 14+   sections: section lines and numbers, with township lines and T-R labels (BLM)
-  if (plssOn()) map._fsLayers.push(
-    overlay('govunits', 'show:3,23', 7, 10).addTo(map),
-    overlay('govunits', 'show:6,23', 11, 13).addTo(map), overlay(BLM, 'show:1', 11, 13).addTo(map),
-    overlay(BLM, 'show:1,2', 14).addTo(map));
+  // State lines, always (USGS).
+  map._fsLayers.push(overlay('govunits', 'show:21,22', 4).addTo(map));
+  // Counties, townships and sections (any imagery), one level of detail at a time, each with one level label:
+  //   zoom 8-10  counties: lines (USGS) and one name per county
+  //   zoom 11-13 townships: survey township lines, one label each: civil township name over T-R
+  //   zoom 14+   sections: section and township lines, one number per section
+  if (plssOn()) map._fsLayers.push(overlay('govunits', 'show:23', 7).addTo(map), plssLayer(map));
   map._fsKind = kind;
+}
+
+/* ---------- survey lines and labels, drawn here so each has one clean, level label ---------- */
+const upKeys = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k.toUpperCase(), v]));
+const ringsOf = g => !g ? [] : g.type === 'Polygon' ? g.coordinates : g.type === 'MultiPolygon' ? g.coordinates.flat() : [];
+const boxCenter = rings => { let w = 180, s = 90, e = -180, n = -90; rings.forEach(r => r.forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); })); return [(s + n) / 2, (w + e) / 2]; };
+const inRings = (rings, x, y) => { let inside = false; rings.forEach(r => { for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside; } }); return inside; };
+const lblEsc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function plssLayer(map) {
+  const group = L.layerGroup().addTo(map), cache = new Map();
+  let seq = 0, timer = null;
+  const get = url => { if (!cache.has(url)) cache.set(url, fetch(url).then(r => r.ok ? r.json() : null).then(j => j?.features ? j.features : null).catch(() => null).then(f => { if (!f) cache.delete(url); return f || []; })); return cache.get(url); };
+  const q = (svc, layer, fields, env, off) => `${svc}/${layer}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=${fields}&returnGeometry=true&maxAllowableOffset=${off}&geometryPrecision=5&outSR=4326&f=geojson`;
+  const label = (ll, html, cls) => L.marker(ll, { icon: L.divIcon({ className: 'plss-lbl ' + cls, html: `<span>${html}</span>`, iconSize: [0, 0] }), interactive: false, keyboard: false });
+  const line = (rings, style) => L.polyline(rings.map(r => r.map(([x, y]) => [y, x])), { interactive: false, ...style });
+  async function draw() {
+    const z = map.getZoom(), my = ++seq;
+    if (z < 8) { group.clearLayers(); return; }
+    // Snap the area to a grid so panning a little reuses what was already fetched.
+    const step = z >= 14 ? 0.05 : z >= 11 ? 0.25 : 1, b = map.getBounds();
+    const env = [Math.floor(b.getWest() / step) * step, Math.floor(b.getSouth() / step) * step, Math.ceil(b.getEast() / step) * step, Math.ceil(b.getNorth() / step) * step].map(v => +v.toFixed(4)).join(',');
+    const out = [];
+    if (z <= 10) {
+      (await get(q(`${CARTO}govunits/MapServer`, 23, 'county_name', env, 0.01))).forEach(f => { const p = upKeys(f.properties); if (p.COUNTY_NAME) out.push(label(boxCenter(ringsOf(f.geometry)), lblEsc(p.COUNTY_NAME), 'county')); });
+    } else {
+      const [tw, mcd, sec] = await Promise.all([
+        get(q(BLM, 1, 'TWNSHPNO,TWNSHPDIR,RANGENO,RANGEDIR', env, z >= 14 ? 0.0002 : 0.0008)),
+        z <= 13 ? get(q(`${CARTO}govunits/MapServer`, 26, 'minorcivildivision_name,gnis_name,areasqkm', env, 0.002)) : [],
+        z >= 14 ? get(q(BLM, 2, 'FRSTDIVNO', env, 0.0002)) : []]);
+      if (my !== seq) return;
+      sec.forEach(f => { const r = ringsOf(f.geometry), n = parseInt(upKeys(f.properties).FRSTDIVNO, 10); out.push(line(r, { color: '#ffffff', weight: 1, opacity: .75 })); if (n) out.push(label(boxCenter(r), n, 'sec')); });
+      const towns = mcd.map(f => ({ p: upKeys(f.properties), r: ringsOf(f.geometry) })).sort((a, b) => (b.p.AREASQKM || 0) - (a.p.AREASQKM || 0));
+      tw.forEach(f => {
+        const r = ringsOf(f.geometry), p = upKeys(f.properties);
+        out.push(line(r, { color: '#ffe680', weight: z >= 14 ? 2.5 : 1.5, opacity: .9 }));
+        if (z >= 14) return;
+        const c = boxCenter(r), tr = p.TWNSHPNO ? `T${parseInt(p.TWNSHPNO, 10)}${p.TWNSHPDIR || ''} R${parseInt(p.RANGENO, 10)}${p.RANGEDIR || ''}` : '';
+        // The civil township whose area holds this survey township's center (townships before cities).
+        const m = towns.find(t => /^township/i.test(t.p.GNIS_NAME || '') && inRings(t.r, c[1], c[0])) || towns.find(t => inRings(t.r, c[1], c[0]));
+        const name = m?.p.MINORCIVILDIVISION_NAME || '';
+        if (name || tr) out.push(label(c, `${name ? `<b>${lblEsc(name)}</b>` : ''}${tr ? `<small>${lblEsc(tr)}</small>` : ''}`, 'twp'));
+      });
+    }
+    if (my !== seq) return;
+    group.clearLayers(); out.forEach(l => l.addTo(group));
+  }
+  const later = () => { clearTimeout(timer); timer = setTimeout(draw, 250); };
+  map.on('moveend', later); draw();
+  return { remove() { clearTimeout(timer); seq++; map.off('moveend', later); group.remove(); } };
 }
 
 /* ---------- shapes ---------- */
