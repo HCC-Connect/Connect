@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17k'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17l'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -592,9 +592,10 @@ function visitForm() {
     // Neighbors: older visits kept one per side; carry crops and places over from the last visit this season.
     if (!Array.isArray(draft.nb)) {
       if (draft.nbrs && Object.keys(draft.nbrs).length) draft.nb = nbList(draft).map(x => ({ ...x, id: uid() }));
-      else { const prev = fieldVisits(draft.fieldId, yearOf(draft.date)).find(v => v.id !== draft.id && nbList(v).some(x => x.crop)); draft.nb = prev ? nbList(prev).filter(x => x.crop).map(x => ({ id: uid(), dir: x.dir, crop: x.crop, note: '', lat: x.lat, lng: x.lng })) : []; }
+      else draft.nb = carryNb(draft);
       delete draft.nbrs;
     }
+    draft.nb = nbList(draft);  // any place saved far from this field goes back beside it
   }
   const d = draft, f = fields.get(d.fieldId) || {}, crop = cropOf(f, yearOf(d.date)) || 'other', st = (CROPS[crop] || CROPS.other).stages;
   after = bindVisit;
@@ -669,7 +670,13 @@ function readVisit() {
 }
 let vmap = null, pinLayer = null;
 function bindVisit() {
-  document.getElementById('v_field').onchange = () => { readVisit(); draft.stage = ''; render(); };
+  document.getElementById('v_field').onchange = () => {
+    readVisit(); draft.stage = '';
+    const f = fields.get(draft.fieldId) || {}, mine = (draft.nb || []).filter(x => !x.carried || x.note), seen = {};
+    mine.forEach(x => { const k = seen[x.dir] = (seen[x.dir] ?? -1) + 1; Object.assign(x, spotFor(f, x.dir, k)); delete x.carried; });
+    draft.nb = [...carryNb(draft).filter(c => !mine.some(m => m.dir === c.dir && m.crop === c.crop)), ...mine];
+    render();
+  };
   document.getElementById('obsList').addEventListener('change', e => {
     if (e.target.classList.contains('o-issue')) pinRows();
     if (!e.target.classList.contains('o-cat')) return;
@@ -696,7 +703,7 @@ function bindVisit() {
     if (fr) nmap.fitBounds([...M.toLL(polys).flat(2), ...['NE', 'SW', 'NW', 'SE'].map(k => { const q = spotFor(f, k); return [q.lat, q.lng]; }), ...draft.nb.filter(x => x.lat != null).map(x => [x.lat, x.lng])], { padding: [10, 10] });
     else if (M.gps.pos) nmap.setView([M.gps.pos.lat, M.gps.pos.lng], 15);
     else nmap.setView([CFG.startView.lat, CFG.startView.lng], CFG.startView.zoom);
-    nmap.on('click', e => addNb(dirAt(fields.get(draft.fieldId) || {}, e.latlng.lat, e.latlng.lng), e.latlng.lat, e.latlng.lng));
+    nmap.on('click', e => { const f = fields.get(draft.fieldId) || {}; if (!nearField(f, e.latlng.lat, e.latlng.lng)) { toast('That spot is far from this field — tap next to it'); return; } addNb(dirAt(f, e.latlng.lat, e.latlng.lng), e.latlng.lat, e.latlng.lng); });
     const box = document.getElementById('nbRows');
     box.addEventListener('change', e => {
       const r = e.target.closest('[data-nid]'); if (!r) return; readNb();
@@ -712,7 +719,8 @@ let nmap = null, nbLayer = null;
 function readNb() {
   if (!draft?.nb) return;
   document.querySelectorAll('#nbRows [data-nid]').forEach(r => { const x = draft.nb.find(n => n.id === r.dataset.nid); if (!x) return;
-    Object.assign(x, { dir: r.querySelector('.n-dir').value, crop: r.querySelector('.n-crop').value.trim(), note: r.querySelector('.n-note').value.trim(), j: !!r.querySelector('.n-j')?.checked }); });
+    const nv = { dir: r.querySelector('.n-dir').value, crop: r.querySelector('.n-crop').value.trim(), note: r.querySelector('.n-note').value.trim(), j: !!r.querySelector('.n-j')?.checked };
+    if (x.carried && (nv.crop !== x.crop || nv.dir !== x.dir || nv.note)) delete x.carried; Object.assign(x, nv); });
 }
 function nbRows() {
   const el = document.getElementById('nbRows'); if (!el) return;
@@ -777,7 +785,7 @@ function saveVisit() {
   readVisit();
   if (!fields.get(draft.fieldId)) { toast('Pick a field'); return; }
   draft.obs = draft.obs.filter(o => o.issue || o.meas || o.note);
-  draft.nb = (draft.nb || []).filter(x => x.crop || x.note);
+  draft.nb = (draft.nb || []).filter(x => x.crop || x.note).map(({ carried, ...x }) => x);
   draft.updated = new Date().toISOString(); draft.growerId = fields.get(draft.fieldId)?.growerId || '';
   try { localStorage.setItem('fs:scout', draft.scout); } catch {}
   filter.lastField = draft.fieldId;
@@ -822,12 +830,23 @@ function spotFor(f, dir, k = 0) {
   if (!dx) x += s * Math.max(160, .6 * F.hw); else if (!dy) y += s * Math.max(110, .45 * F.hh); else { x += dx * Math.abs(s) * gap * .8; y += dy * Math.abs(s) * gap * .8; }
   return { lat: +(F.cy + y / KYm).toFixed(6), lng: +(F.cx + x / F.kx).toFixed(6) };
 }
+// Crops and places of the neighbors from the last visit to this field this season (marked so they can be swapped if the field changes).
+function carryNb(d) {
+  const prev = fieldVisits(d.fieldId, yearOf(d.date)).find(v => v.id !== d.id && nbList(v).some(x => x.crop));
+  return prev ? nbList(prev).filter(x => x.crop).map(x => ({ id: uid(), dir: x.dir, crop: x.crop, note: '', lat: x.lat, lng: x.lng, carried: true })) : [];
+}
+// Is a spot close enough to the field to be one of its neighbors? (within about 1.5 miles, more for big fields)
+function nearField(f, lat, lng) {
+  const F = fieldFrame(f); if (!F || lat == null) return true;
+  const lim = Math.max(2500, 3 * Math.max(F.hw, F.hh));
+  return Math.abs((lng - F.cx) * F.kx) <= F.hw + lim && Math.abs((lat - F.cy) * KYm) <= F.hh + lim;
+}
 // A visit's neighboring fields as a list, each with a place on the map. Older visits kept one per side (N, E, S, W).
 function nbList(v) {
   const f = fields.get(v.fieldId) || {};
   const list = Array.isArray(v.nb) ? v.nb.map(x => ({ ...x })) : DIR8.filter(([k]) => v.nbrs?.[k] && (v.nbrs[k].crop || v.nbrs[k].note)).map(([k]) => ({ id: 'old' + k, dir: k, crop: v.nbrs[k].crop || '', note: v.nbrs[k].note || '', j: !!v.nbrs[k].j }));
   const seen = {};
-  list.forEach(x => { const k = seen[x.dir] = (seen[x.dir] ?? -1) + 1; if (x.lat == null) Object.assign(x, spotFor(f, x.dir, k)); });
+  list.forEach(x => { const k = seen[x.dir] = (seen[x.dir] ?? -1) + 1; if (x.lat == null || !nearField(f, x.lat, x.lng)) Object.assign(x, spotFor(f, x.dir, k)); });
   return list;
 }
 const nbSorted = list => [...list].sort((a, b) => DIR8.findIndex(d => d[0] === a.dir) - DIR8.findIndex(d => d[0] === b.dir));
