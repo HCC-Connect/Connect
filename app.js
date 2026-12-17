@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17j'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17k'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -607,9 +607,10 @@ function visitForm() {
     <div><label for="v_stage">Growth stage</label>${st.length ? `<select id="v_stage"><option value="">—</option>${st.map(s => `<option ${s === d.stage ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : `<input id="v_stage" value="${esc(d.stage || '')}">`}</div>
     <div><label for="v_scout">Scouted by</label><input id="v_scout" value="${esc(d.scout || localStorage.getItem('fs:scout') || '')}"></div>
     <div><label for="v_stand">Stand (plants/acre)</label><input id="v_stand" inputmode="numeric" value="${esc(d.stand || '')}"></div>
-    <div><label for="v_cond">Conditions</label><input id="v_cond" placeholder="e.g. 78°F, dry, light wind" value="${esc(d.cond || '')}"></div>
+    <div><label for="v_cond">Weather</label><input id="v_cond" placeholder="e.g. 78°F, sunny, light SW wind" value="${esc(d.cond || '')}"></div>
   </div></div>
   <div class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Observations</h2><button class="btn sm" type="button" data-act="addObs">+ Add observation</button></div><div class="row no-print" style="margin:8px 0 4px"><span class="small muted">NDSU guides:</span>${guideLinks(3)}</div><div id="obsList">${d.obs.map((o, i) => obsRow(o, i, crop)).join('')}</div></div>
+  ${condForm(d.conds || {})}
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
     <div id="vmap" class="lmap"></div><p class="small muted" style="margin:6px 0 0">Tap the map to drop a numbered spot, or pin your GPS position. Drag a spot to move it.</p>
     <div id="pinList"></div><datalist id="obsIssues"></datalist></div>
@@ -659,6 +660,7 @@ function readVisit() {
   if (document.getElementById('v_rec')) draft.rec = g('v_rec');  // scouts don't have this box: their saves leave the recommendation alone
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
+  draft.conds = readConds();
   readNb();
   // Changing a rate here also updates the recommendation wording, unless it was rewritten by hand.
   const before = draft.mix ? mixWording(draft.mix) : null;
@@ -831,23 +833,48 @@ function nbList(v) {
 const nbSorted = list => [...list].sort((a, b) => DIR8.findIndex(d => d[0] === a.dir) - DIR8.findIndex(d => d[0] === b.dir));
 const nbIcon = (x, showNote, editing) => L.divIcon({ className: 'nbr-lbl' + (editing ? ' edit' : ''), html: `<span><b>${esc(x.crop || (editing ? 'Crop?' : '—'))}</b>${showNote && x.note ? `<i>${esc(x.note)}</i>` : ''}</span>`, iconSize: [0, 0] });
 
+/* ---------- field conditions: soil, crop and cover crop ---------- */
+const RATING = ['Excellent', 'Good', 'Fair', 'Poor', 'Very poor'];
+const COND = {
+  soil: { title: 'Soil', parts: [['moist', 'Moisture', ['Dry', 'Short', 'Adequate', 'Wet', 'Saturated / ponding']], ['surface', 'Surface', ['Good', 'Crusted', 'Compacted', 'Cloddy', 'Eroding', 'Heavy residue']], ['temp', 'Soil temp (°F)', null, 'numeric'], ['note', 'Notes', null]] },
+  crop: { title: 'Crop', parts: [['cond', 'Condition', RATING], ['unif', 'Uniformity', ['Even', 'Somewhat uneven', 'Uneven']], ['vigor', 'Color / vigor', ['Healthy', 'Pale / yellowing', 'Stressed / wilting', 'Damaged']], ['note', 'Notes', null]] },
+  cover: { title: 'Cover crop', parts: [['species', 'Species', null, '', 'coverList'], ['stage', 'Stage / height', null], ['cover', 'Ground cover %', null, 'numeric'], ['cond', 'Condition', RATING], ['term', 'Terminated / termination date', 'date'], ['note', 'Notes', null]] },
+};
+function condForm(c) {
+  const fld = (g, [k, l, opts, im, list]) => { const v = c[g]?.[k] || '', id = `c_${g}_${k}`;
+    return `<div><label for="${id}">${l}</label>${Array.isArray(opts) ? `<select id="${id}"><option value="">—</option>${opts.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('')}</select>` : `<input id="${id}" ${opts === 'date' ? 'type="date"' : ''} ${im ? `inputmode="${im}"` : ''} ${list ? `list="${list}"` : ''} value="${esc(v)}">`}</div>`; };
+  return `<div class="sec"><h2>Field conditions</h2><p class="small muted" style="margin:0 0 8px">Fill in what applies; blank parts are left off the report.</p>
+  <div class="condgrid">${Object.entries(COND).map(([g, d]) => `<div class="condcard"><h3>${d.title}</h3>${d.parts.map(p => fld(g, p)).join('')}</div>`).join('')}</div>
+  <datalist id="coverList">${['Cereal rye', 'Winter wheat', 'Oats', 'Barley', 'Radish', 'Turnip', 'Rapeseed', 'Clover', 'Hairy vetch', 'Peas', 'Multi-species mix'].map(x => `<option value="${x}">`).join('')}</datalist></div>`;
+}
+function readConds() {
+  if (!document.getElementById('c_soil_moist')) return draft.conds || {};
+  const out = {};
+  Object.entries(COND).forEach(([g, d]) => { const o = {}; d.parts.forEach(([k]) => { const v = document.getElementById(`c_${g}_${k}`)?.value.trim(); if (v) o[k] = v; }); if (Object.keys(o).length) out[g] = o; });
+  return out;
+}
+// One line per part, e.g. "Moisture: Adequate · Surface: Crusted · Soil temp 52°F — notes"
+const condLine = (g, o) => [COND[g].parts.filter(([k]) => k !== 'note' && o[k]).map(([k, l]) => k === 'temp' ? `Soil temp ${o[k]}°F` : k === 'cover' ? `Ground cover ${o[k]}%` : k === 'term' ? `Terminated / termination ${fmt(o[k])}` : `${l}: ${o[k]}`).join(' · '), o.note].filter(Boolean).join(' — ');
+const condRows = v => Object.keys(COND).filter(g => v.conds?.[g]).map(g => [COND[g].title, condLine(g, v.conds[g])]);
+
 function reportBody(v, img = id => '', liveMap = false) {
   const f = fields.get(v.fieldId) || {}, obs = (v.obs || []).filter(o => o.issue || o.meas), pins = v.pins || [];
   // The field map: boundary, trouble spots and the crops around it. Comments on neighbors stay internal (staff, in the app).
   const nb = nbList(v), staffLive = liveMap && staff(), nbShow = nbSorted(nb.filter(x => x.crop || (staffLive && x.note))), nbNotes = staffLive && nb.some(x => x.note);
   const polys = geomOf(f), labels = nb.filter(x => x.lat != null && x.crop).map(x => ({ lat: x.lat, lng: x.lng, text: x.crop }));
-  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels)?.html || '' : '';
+  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels, { imagery: true })?.html || '' : '';
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
   <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
-    ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Conditions</dt><dd>${esc(v.cond || '—')}</dd></div>
+    ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Weather</dt><dd>${esc(v.cond || '—')}</dd></div>
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
+  ${condRows(v).length ? `<h3 style="font-size:22px;margin:10px 0 6px">Field conditions</h3><table><tbody>${condRows(v).map(([t, l]) => `<tr><th style="width:120px">${t}</th><td>${esc(l)}</td></tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
   ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
   ${pins.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Trouble spots</h3><table><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
-  ${nbShow.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
-  <table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
+  ${nbShow.length ? `<div class="${labels.length ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
+  <table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
   ${v.rec || v.mix?.items?.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${v.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(v.rec)}</p>` : ''}
   ${v.mix?.items?.length ? reportMixTable(v, f) : ''}` : ''}
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
@@ -876,6 +903,7 @@ function reportText(v) {
   const obs = (v.obs || []).filter(o => o.issue || o.meas);
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
+  if (condRows(v).length) { L2.push('', 'Field conditions:'); condRows(v).forEach(([t, l]) => L2.push(`• ${t}: ${l}`)); }
   if (v.mix?.items?.length) { L2.push('', `Tank mix: ${v.mix.name}${v.mix.carrier ? ` in ${v.mix.carrier} gal/ac` : ''}`); v.mix.items.forEach(i => L2.push(`• ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
   if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
   const sc = nbSorted(nbList(v).filter(x => x.crop)).map(x => `${x.dir}: ${x.crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
@@ -1680,7 +1708,10 @@ const acts = {
   unshareRep: id => { if (armed !== 'u' + id) { armed = 'u' + id; render(); return; } armed = null; const v = visits.get(id); put('visits', { ...v, shared: false }); toast('The grower no longer sees this report'); render(); },
   rmMember: id => { if (armed !== 'm' + id) { armed = 'm' + id; render(); return; } del('members', id); armed = null; render(); },
   clearTiles: async () => { if (armed !== 'tiles') { armed = 'tiles'; render(); return; } await M.clearTiles(); armed = null; render(); toast('Saved imagery deleted'); },
-  printRep: async () => { await Promise.all([...document.querySelectorAll('.rep img[data-photo]')].map(async i => { if (!i.src) { const d = await photoData(i.dataset.photo); if (d) i.src = d; } })); window.print(); },
+  printRep: async () => { await Promise.all([...document.querySelectorAll('.rep img[data-photo]')].map(async i => { if (!i.src) { const d = await photoData(i.dataset.photo); if (d) i.src = d; } }));
+    // Wait (up to 8 s) for the aerial picture behind the printed map.
+    const aerial = [...document.querySelectorAll('.rep .mapimg img')].filter(i => !i.complete); if (aerial.length) { toast('Getting the aerial map…'); await Promise.race([Promise.all(aerial.map(i => new Promise(r => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', () => setTimeout(r, 2500), { once: true }); }))), new Promise(r => setTimeout(r, 8000))]); }
+    window.print(); },
   approveReq: id => { const r = requests.get(id), sel = document.querySelector(`.rq-type[data-id="${CSS.escape(id)}"]`); if (!r || !sel) return;
     const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },

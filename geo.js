@@ -143,20 +143,27 @@ function frame(pts,P=50){
   return{W,H,m:1/s,xy:([x,y])=>[ox+(x-a)*k*s,H-oy-(y-c)*KY*s],ll:(X,Y)=>[a+(X-ox)/s/k,c+(H-oy-Y)/s/KY]};
 }
 const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function svg(polys,pins=[],extra=[],labels=[]){
-  const pts=[...polys.flat(2),...pins.map(p=>[+p.lng,+p.lat]),...extra,...labels.map(l=>[+l.lng,+l.lat])];if(!pts.length)return null;
-  const F=frame(pts,labels.length?95:50),f=n=>n.toFixed(1);
+// opt.imagery: draw over aerial imagery, zoomed out so the land around the field shows too.
+function svg(polys,pins=[],extra=[],labels=[],opt={}){
+  let pts=[...polys.flat(2),...pins.map(p=>[+p.lng,+p.lat]),...extra,...labels.map(l=>[+l.lng,+l.lat])];if(!pts.length)return null;
+  if(opt.imagery){let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const[x,y]of pts){a=Math.min(a,x);b=Math.max(b,x);c=Math.min(c,y);d=Math.max(d,y)}const k=kx((c+d)/2),mx=Math.max(400/k,(b-a)*.45),my=Math.max(400/KY,(d-c)*.45);pts=[...pts,[a-mx,c-my],[b+mx,d+my]];}
+
+  const F=frame(pts,opt.imagery?10:labels.length?95:50),f=n=>n.toFixed(1),img=!!opt.imagery;
   const path=polys.map(p=>p.map(r=>'M'+r.map(c=>F.xy(c).map(f).join(' ')).join('L')+'Z').join('')).join('');
   const ft=[100,250,500,1000,1320,2640,5280].find(x=>x*0.3048/F.m>F.W/6)||5280,bar=ft*0.3048/F.m,lab=ft>=1320?(ft/5280)+' mi':ft+' ft';
   const step=bar;let grid='';for(let x=step;x<F.W;x+=step)grid+=`M${f(x)} 0V${F.H}`;for(let y=F.H-step;y>0;y-=step)grid+=`M0 ${f(y)}H${F.W}`;
   const pin=p=>{const[x,y]=F.xy([+p.lng,+p.lat]);return`<g${p.vid?` data-act="report" data-id="${E(p.vid)}" style="cursor:pointer"`:''}><title>${E(p.title||p.label||'Spot '+p.n)}</title><circle cx="${f(x)}" cy="${f(y)}" r="19" fill="${p.color||'#e6bf45'}" stroke="#1b1a0c" stroke-width="3"/><text x="${f(x)}" y="${f(y+7)}" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="20" fill="${p.color&&p.color!=='#e6bf45'?'#fff':'#1b1a0c'}">${E(p.n)}</text></g>`};
   const nlab=l=>{let[x,y]=F.xy([+l.lng,+l.lat]);const t=String(l.text||''),w=Math.min(380,t.length*14+28);x=Math.max(w/2+4,Math.min(F.W-w/2-4,x));y=Math.max(24,Math.min(F.H-24,y));return`<g><rect x="${f(x-w/2)}" y="${f(y-21)}" width="${f(w)}" height="42" rx="9" fill="#ffffff" fill-opacity=".94" stroke="#55704a" stroke-width="2"/><text x="${f(x)}" y="${f(y+9)}" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="26" fill="#1b2116">${E(t.length>26?t.slice(0,25)+'…':t)}</text></g>`};
-  return{F,html:`<svg viewBox="0 0 ${F.W} ${F.H}" xmlns="http://www.w3.org/2000/svg" class="map" role="img" aria-label="Field map"><rect width="${F.W}" height="${F.H}" fill="#eef2e6"/><path d="${grid}" stroke="#c9d3bd" stroke-width="1" fill="none"/>
-  ${path?`<path d="${path}" fill="#3c7a4a" fill-opacity=".22" fill-rule="evenodd" stroke="#2f6b3c" stroke-width="4" stroke-linejoin="round"/>`:''}
+  // The aerial picture behind the drawing: USGS imagery for exactly this area (NAIP if that fails), in web-mercator meters.
+  const merc=([x,y])=>[x*20037508.34/180,Math.log(Math.tan((90+y)*Math.PI/360))*6378137],[x1,y2]=merc(F.ll(0,0)),[x2,y1]=merc(F.ll(F.W,F.H)),iw=1600,ih=Math.min(2048,Math.round(iw*(y2-y1)/(x2-x1))),bb=[x1,y1,x2,y2].map(n=>n.toFixed(1)).join(',');
+  const u1=`https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/export?bbox=${bb}&bboxSR=3857&imageSR=3857&size=${iw},${ih}&format=jpg&f=image`,u2=`https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage?bbox=${bb}&bboxSR=3857&imageSR=3857&size=${iw},${ih}&format=jpgpng&f=image`;
+  const body=`<svg viewBox="0 0 ${F.W} ${F.H}" xmlns="http://www.w3.org/2000/svg" class="map" role="img" aria-label="Field map">${img?'':`<rect width="${F.W}" height="${F.H}" fill="#eef2e6"/><path d="${grid}" stroke="#c9d3bd" stroke-width="1" fill="none"/>`}
+  ${path?(img?`<path d="${path}" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="9" stroke-linejoin="round"/><path d="${path}" fill="#ffd400" fill-opacity=".1" fill-rule="evenodd" stroke="#ffd400" stroke-width="5" stroke-linejoin="round"/>`:`<path d="${path}" fill="#3c7a4a" fill-opacity=".22" fill-rule="evenodd" stroke="#2f6b3c" stroke-width="4" stroke-linejoin="round"/>`):''}
   ${labels.map(nlab).join('')}
   ${pins.map(pin).join('')}
-  <g transform="translate(${F.W-50} 60)"><path d="M0-30L12 6 0 0-12 6Z" fill="#1f4d2b"/><text y="28" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="20" fill="#1f4d2b">N</text></g>
-  <g transform="translate(30 ${F.H-30})"><rect x="-8" y="-30" width="${f(bar+16)}" height="40" fill="#eef2e6" fill-opacity=".85"/><path d="M0 0H${f(bar)}M0-8V0M${f(bar)}-8V0" stroke="#1b1a0c" stroke-width="3" fill="none"/><text x="${f(bar/2)}" y="-12" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-size="18" fill="#1b1a0c">${lab}</text></g></svg>`};
+  <g transform="translate(${F.W-50} 60)">${img?'<circle r="40" cy="-2" fill="#ffffff" fill-opacity=".85"/>':''}<path d="M0-30L12 6 0 0-12 6Z" fill="#1f4d2b"/><text y="28" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-weight="700" font-size="20" fill="#1f4d2b">N</text></g>
+  <g transform="translate(30 ${F.H-30})"><rect x="-8" y="-30" width="${f(bar+16)}" height="40" fill="#eef2e6" fill-opacity=".85"/><path d="M0 0H${f(bar)}M0-8V0M${f(bar)}-8V0" stroke="#1b1a0c" stroke-width="3" fill="none"/><text x="${f(bar/2)}" y="-12" text-anchor="middle" font-family="Barlow,Arial,sans-serif" font-size="18" fill="#1b1a0c">${lab}</text></g></svg>`;
+  return{F,html:img?`<div class="mapimg" style="position:relative;overflow:hidden;border-radius:10px;background:#55603f;aspect-ratio:${F.W}/${F.H}"><img src="${u1}" data-alt="${u2}" alt="" loading="eager" style="position:absolute;inset:0;width:100%;height:100%" onerror="if(!this.dataset.f){this.dataset.f=1;this.src=this.dataset.alt}else{this.remove()}">${body.replace('class="map"','class="map" style="position:relative;border:0"')}</div><div style="font-size:11px;color:#566358;margin-top:3px">Aerial imagery: USGS The National Map / USDA NAIP</div>`:body};
 }
 function toGeoJSON(polys,props){return{type:'FeatureCollection',features:[{type:'Feature',properties:props,geometry:polys.length===1?{type:'Polygon',coordinates:polys[0]}:{type:'MultiPolygon',coordinates:polys}}]}}
 return{read,areaOf,acres,centroid,guess,svg,toGeoJSON,parseShp,parseDbf,group,clean,signed};
