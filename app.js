@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17c'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17d'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -38,6 +38,20 @@ const AROUND = ['Sugar beet', 'Sunflower', 'Soybean', 'Corn', 'Wheat', 'Barley',
 const SEV = ['None', 'Low', 'Moderate', 'High'];
 const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
 const ACOL = { none: '#2d6a3a', monitor: '#c98a00', treat: '#b3261e', new: '#d9d4c3' };
+/* ---------- field colors on the map: by status, crop, farm or grower ---------- */
+const CROPCOL = { corn: '#f2c230', soybean: '#43b05c', wheat: '#c98d4e', sugarbeet: '#9b4dca', sunflower: '#f07f1a', other: '#4fa3d9' };
+const PALETTE = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990', '#9a6324', '#800000', '#aaffc3', '#000075', '#ffd8b1'];
+const NOCOL = '#d9d4c3';
+const hashCol = t => { let h = 0; for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
+const colorBy = () => localStorage.getItem('fs:colorby') || 'status';
+const farmKey = f => `${f.growerId || f.grower || ''}|${f.farm || ''}`;
+// What a field is colored by, its color and its legend entry. Farm and grower colors can be changed by the owner (tap the legend).
+function fieldColor(f, by = colorBy()) {
+  if (by === 'crop') { const c = cropOf(f); return c ? { col: CROPCOL[c] || CROPCOL.other, key: 'c:' + c, label: cropLabel(c) } : { col: NOCOL, key: 'c:', label: `No crop set for ${season}` }; }
+  if (by === 'farm') { const g = growerRecs.get(f.growerId), k = farmKey(f); return { col: g?.farmColors?.[f.farm || ''] || hashCol(k), key: 'f:' + k, label: `${f.grower || 'No grower'} · ${f.farm || 'no farm name'}`, gid: f.growerId, farm: f.farm || '' }; }
+  if (by === 'grower') { const g = growerRecs.get(f.growerId); return { col: g?.color || hashCol(f.growerId || f.grower || ''), key: 'g:' + (f.growerId || f.grower || ''), label: f.grower || 'No grower', gid: f.growerId }; }
+  const s = statusOf(f.id); return { col: ACOL[s], key: 's:' + s, label: s === 'new' ? 'Not scouted' : ACT[s] };
+}
 const cropLabel = c => CROPS[c]?.label || (c ? c[0].toUpperCase() + c.slice(1) : '');
 const sugg = (crop, cat) => cat === 'Weed' ? WEEDS : cat === 'Nutrient' ? NUTR : cat === 'Other' ? OTHER : (CROPS[crop] || CROPS.other)[cat] || [];
 const geomOf = f => { try { return f?.geom ? JSON.parse(f.geom) : []; } catch { return []; } };
@@ -220,10 +234,12 @@ function mapView() {
   <div class="mtools">
     ${d || !staff() ? '' : `<select id="m_grower" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`}
     ${d ? '' : seasonSel('m_season')}
+    ${d ? '' : `<select id="m_color" aria-label="Color fields by">${[['status', 'Color: status'], ['crop', 'Color: crop'], ['farm', 'Color: farm'], ['grower', 'Color: grower']].filter(([k]) => staff() || k !== 'grower').map(([k, l]) => `<option value="${k}" ${k === colorBy() ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
     <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
   <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
+  <div id="mlegend" class="mlegend" hidden></div>
   <div id="mpanel"></div></div>`;
 }
 let big = null, fieldLayer = null, spotLayer = null;
@@ -251,22 +267,47 @@ function fitBounds() {
   const pts = [...fields.values()].filter(f => isCurrent(f) && (!filter.grower || f.grower === filter.grower)).flatMap(f => { const p = geomOf(f); if (p.length) return M.toLL(p).flat(2); const c = locOf(f); return c ? [[c.lat, c.lng]] : []; });
   return pts.length ? L.latLngBounds(pts) : null;
 }
+// The first time farms or growers are colored, each gets its own color from the palette, saved on the grower record so it never shifts.
+function assignColors(by) {
+  if (!isBoss() || (by !== 'farm' && by !== 'grower')) return;
+  const gs = [...growerRecs.values()].sort((a, b) => (a.name || '').localeCompare(b.name || '')), used = new Set();
+  gs.forEach(g => { if (by === 'grower') { if (g.color) used.add(g.color); } else Object.values(g.farmColors || {}).forEach(c => used.add(c)); });
+  const next = () => { const c = PALETTE.find(x => !used.has(x)) || PALETTE[used.size % PALETTE.length]; used.add(c); return c; };
+  gs.forEach(g => {
+    const fs = [...fields.values()].filter(f => f.growerId === g.id && isCurrent(f)); if (!fs.length) return;
+    if (by === 'grower') { if (!g.color) put('growers', { ...g, color: next() }); return; }
+    const miss = [...new Set(fs.map(f => f.farm || ''))].filter(fm => !g.farmColors?.[fm]).sort();
+    if (miss.length) put('growers', { ...g, farmColors: { ...(g.farmColors || {}), ...Object.fromEntries(miss.map(fm => [fm, next()])) } });
+  });
+}
+function drawLegend(items) {
+  const el = document.getElementById('mlegend'); if (!el) return;
+  const by = colorBy(), edit = isBoss() && (by === 'farm' || by === 'grower');
+  items.sort((a, b) => a.label.localeCompare(b.label));
+  el.hidden = !items.length;
+  el.innerHTML = `<div class="small muted" style="margin-bottom:4px">${{ status: 'Status', crop: `Crop · ${season}`, farm: 'Farm', grower: 'Grower' }[by]}${edit ? ' · tap a color to change it' : ''}</div>${items.map(x => edit && x.gid
+    ? `<button class="lg" data-act="mRecolor" data-id="${esc(x.key)}"><i style="background:${x.col}"></i>${esc(x.label)}</button>`
+    : `<div class="lg"><i style="background:${x.col}"></i>${esc(x.label)}</div>`).join('')}`;
+}
 function drawFieldLayer() {
   if (!big) return;
   fieldLayer?.remove(); spotLayer?.remove();
   fieldLayer = L.layerGroup().addTo(big); spotLayer = L.layerGroup().addTo(big);
-  const drawing = !!mapState.draw;
+  const drawing = !!mapState.draw, legend = new Map();
+  if (!drawing) assignColors(colorBy());
   for (const f of fields.values()) {
     if (!isCurrent(f) || (filter.grower && f.grower !== filter.grower)) continue;
     if (drawing && f.id === mapState.draw) continue;
-    const s = statusOf(f.id), p = geomOf(f), col = ACOL[s];
+    const fc = fieldColor(f), p = geomOf(f), col = fc.col, by = colorBy();
+    if (!drawing && !legend.has(fc.key)) legend.set(fc.key, fc);
     let shape;
-    if (p.length) shape = L.polygon(M.toLL(p), { color: col === ACOL.new ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : .18, interactive: !drawing });
+    if (p.length) shape = L.polygon(M.toLL(p), { color: col === NOCOL ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : by === 'status' ? .18 : .38, interactive: !drawing });
     else { const c = locOf(f); if (!c) continue; shape = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: col, fillOpacity: 1, interactive: !drawing }); }
     shape.bindTooltip(esc(f.name), { permanent: true, direction: 'center', className: 'flabel', interactive: false });
     if (!drawing) shape.on('click', e => { L.DomEvent.stopPropagation(e); mapState.panel = { field: f.id }; drawPanel(); });
     shape.addTo(fieldLayer);
   }
+  drawLegend(drawing ? [] : [...legend.values()]);
   if (mapState.spots && !drawing) {
     const cut = addDays(today(), -45);
     for (const v of visits.values()) {
@@ -1146,6 +1187,14 @@ const acts = {
   retry: () => location.reload(),
   syncNow: async (_, b) => { b.textContent = 'Checking…'; const t = new Promise(r => setTimeout(() => r('timeout'), 8000)); const r = await Promise.race([store.pending().then(() => 'ok'), t]); b.textContent = 'Check sync'; toast(r === 'ok' ? 'Everything is synced' : 'Still waiting for signal — your changes are safe on this device'); },
   /* map */
+  mRecolor: key => {
+    const f = [...fields.values()].find(x => fieldColor(x).key === key), g = f && growerRecs.get(f.growerId); if (!g || !isBoss()) return;
+    // Next palette color that no other farm (or grower) is using, if there is one.
+    const cur = fieldColor(f).col, taken = new Set([...fields.values()].filter(x => isCurrent(x) && fieldColor(x).key !== key).map(x => fieldColor(x).col));
+    const order = PALETTE.map((_, i) => PALETTE[(PALETTE.indexOf(cur) + 1 + i) % PALETTE.length]), next = order.find(c => !taken.has(c) && c !== cur) || order[0];
+    if (key.startsWith('f:')) put('growers', { ...g, farmColors: { ...(g.farmColors || {}), [f.farm || '']: next } }); else put('growers', { ...g, color: next });
+    drawFieldLayer();
+  },
   mSpots: () => { mapState.spots = !mapState.spots; document.querySelector('[data-act=mSpots]')?.classList.toggle('on', mapState.spots); drawFieldLayer(); },
   mPlss: () => { M.setPlss(!M.plssOn()); maps.forEach(m => M.setLayer(m, m._fsKind)); document.querySelector('[data-act=mPlss]')?.classList.toggle('on', M.plssOn()); if (M.plssOn()) toast('Counties show when zoomed out, townships as you zoom in, and section numbers up close'); },
   mFit: () => { const b = fitBounds(); if (b && big) big.fitBounds(b, { padding: [30, 30] }); },
@@ -1263,6 +1312,7 @@ app.addEventListener('change', async e => {
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
   if (id === 'm_role') { const g = document.getElementById('m_gid'); if (g && g.tagName === 'SELECT') g.hidden = e.target.value !== 'grower'; }
   if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
+  if (id === 'm_color') { localStorage.setItem('fs:colorby', e.target.value); drawFieldLayer(); }
   if (id === 'm_layer') { M.setPref('layer', e.target.value); maps.forEach(m => M.setLayer(m, e.target.value)); }
   if (e.target.type !== 'file') return;
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
