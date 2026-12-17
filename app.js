@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17h'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17i'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -91,7 +91,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -983,44 +983,108 @@ function productsView() {
   return `<div class="title"><h2>Products</h2>${boss ? '<button class="btn go" data-act="newProduct">+ New product</button>' : ''}</div>${tabs}
   <div class="list">${l.map(p => `<button class="item" data-act="${boss ? 'editProduct' : 'pTab'}" data-id="${boss ? esc(p.id) : 'products'}"><div><h3>${esc(p.name)}${p.rup ? ' <span class="pill p-treat">RUP</span>' : ''}</h3>
     <div class="small muted">${esc([p.type, p.ai, p.epa ? 'EPA Reg. No. ' + p.epa : ''].filter(Boolean).join(' · '))}</div>
-    <div class="small">${p.rate ? `${esc(p.rate)} ${esc(p.unit || '')}/ac` : ''}${p.rateMin || p.rateMax ? ` (label ${esc(p.rateMin || '?')}–${esc(p.rateMax || '?')})` : ''}${p.rei ? ` · REI ${esc(p.rei)} h` : ''}${p.phi ? ` · PHI ${esc(p.phi)}` : ''}</div></div>
+    <div class="small">${[...Object.entries(p.cropRates || {}).map(([k, r]) => `${esc(cropLabel(k))} ${esc(r.rateMin || r.rate || '?')}${r.rateMax && r.rateMax !== r.rateMin ? '–' + esc(r.rateMax) : ''}`), p.rate || p.rateMin || p.rateMax ? `${Object.keys(p.cropRates || {}).length ? 'other ' : ''}${esc(p.rateMin || p.rate || '?')}${p.rateMax && p.rateMax !== p.rateMin ? '–' + esc(p.rateMax) : ''}` : ''].filter(Boolean).join(' · ')}${p.unit ? ' ' + esc(p.unit) + '/ac' : ''}${p.rei ? ` · REI ${esc(p.rei)} h` : ''}</div></div>
     ${p.epa ? `<a class="btn sm" href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA label ↗</a>` : ''}</button>`).join('')
     || `<div class="empty"><h2>No products${q ? ' match' : ' yet'}</h2><p class="muted">${boss ? 'Add the herbicides, insecticides, fungicides and adjuvants you recommend, with EPA numbers, rates and REI.' : 'Hoversten Crop Consulting sets these up.'}</p></div>`}</div>
   <p class="small muted">Label lookups: ${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')} · <a href="https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:1" target="_blank" rel="noopener">EPA label search ↗</a>. Always check the current label before recommending.</p>`;
 }
 function productForm() {
-  const p = view.id ? products.get(view.id) || {} : {};
+  const p = view.id ? products.get(view.id) || {} : view.copy ? { ...products.get(view.copy), id: undefined, name: (products.get(view.copy)?.name || '') + ' (copy)' } : {};
   const inp = (k, l, x = '', t = 'text') => `<div><label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(p[k] ?? '')}" ${x}></div>`;
   return `<div class="title"><h2>${view.id ? 'Edit product' : 'New product'}</h2></div>
-  <form id="pform" class="sec"><div class="grid">
+  <form id="pform" class="sec">
+  <div class="mixbox" style="margin-top:0"><b>Start from EPA's records</b> <span class="small muted">— type part of the product name and search, or enter the EPA Reg. No. below and tap Fill from EPA. Blank boxes get filled; anything you've typed stays.</span>
+    <div class="row" style="margin-top:8px"><input id="epaQ" placeholder="Product name, e.g. Liberty" style="flex:1 1 220px" aria-label="Search EPA by product name"><button type="button" class="btn sm" data-act="epaSearch">Search EPA</button></div>
+    <div id="epaStat" class="small" style="margin-top:6px"></div><div id="epaRes" class="list" style="margin-top:6px"></div></div>
+  <div class="grid">
     ${inp('name', 'Product name', 'required placeholder="e.g. Liberty 280 SL"')}
     <div><label for="p_type">Type</label><select id="p_type">${PTYPES.map(t => `<option ${t === p.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    ${inp('maker', 'Company')}${inp('epa', 'EPA Reg. No.', 'placeholder="e.g. 264-829" inputmode="text"')}
+    ${inp('maker', 'Company')}
+    <div><label for="p_epa">EPA Reg. No.</label><div class="row" style="flex-wrap:nowrap"><input id="p_epa" value="${esc(p.epa || '')}" placeholder="e.g. 264-829"><button type="button" class="btn sm" data-act="epaFill" style="white-space:nowrap">Fill from EPA</button></div></div>
     ${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}
-    ${inp('rate', 'Usual rate per acre', 'inputmode="decimal"')}
-    <div><label for="p_unit">Rate unit</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
-    ${inp('rateMin', 'Label rate: lowest', 'inputmode="decimal"')}${inp('rateMax', 'Label rate: highest', 'inputmode="decimal"')}
-    ${inp('rei', 'REI (hours)', 'inputmode="numeric"')}${inp('phi', 'PHI', 'placeholder="e.g. soybean 70 days; corn 60 days"')}
+    <div><label for="p_unit">Rate unit (per acre)</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+    ${inp('rei', 'REI (hours)', 'inputmode="numeric"')}
     <div><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
     ${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}
     ${inp('labelUrl', 'Label link (PDF)', 'placeholder="https://…"', 'url')}${inp('sdsUrl', 'SDS link', 'placeholder="https://…"', 'url')}
   </div>
+  <h3 style="font-size:20px;margin:16px 0 4px">Rates by crop</h3>
+  <p class="small muted" style="margin:0 0 6px">Fill in a row for each crop on the label. Leave a crop blank if it isn't labeled. "Any other crop" is used where a crop has no row of its own. Rates are per acre, in the unit above.</p>
+  <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Usual rate</th><th>Label lowest</th><th>Label highest</th><th>PHI</th></tr></thead><tbody>
+  ${[...Object.keys(CROPS).filter(k => k !== 'other'), ''].map(k => { const c = k ? p.cropRates?.[k] || {} : { rate: p.rate, rateMin: p.rateMin, rateMax: p.rateMax, phi: p.phi }; const cell = (f, ph, im = 'decimal') => `<td><input class="pr-${f}" data-crop="${k}" value="${esc(c[f] ?? '')}" ${im ? `inputmode="${im}"` : ''} placeholder="${ph}" aria-label="${esc(k ? cropLabel(k) : 'Any other crop')} ${f}"></td>`;
+    return `<tr><td><b>${k ? esc(cropLabel(k)) : 'Any other crop'}</b></td>${cell('rate', '')}${cell('rateMin', '')}${cell('rateMax', '')}${cell('phi', 'e.g. 60 days', '')}</tr>`; }).join('')}
+  </tbody></table></div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label>
   <div style="margin-top:12px"><label for="p_notes">Notes</label><textarea id="p_notes" placeholder="Mixing order, adjuvant requirements, rotation restrictions…">${esc(p.notes || '')}</textarea></div>
   <p class="small muted">Find the label: ${p.epa ? `<a href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA, by reg. no. ↗</a> · ` : ''}${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')}</p>
-  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save product</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delProduct" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'P' + view.id ? 'Tap again to delete' : 'Delete product'}</button>` : ''}</div></form>`;
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save product</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn" type="button" data-act="dupProduct" data-id="${esc(view.id)}">Duplicate</button>` : ''}${view.id ? `<button class="btn warn" type="button" data-act="delProduct" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'P' + view.id ? 'Tap again to delete' : 'Delete product'}</button>` : ''}</div></form>`;
+}
+/* EPA's Pesticide Product Label System (PPLS) data service: public, by registration number or product name. */
+const EPA_API = 'https://ordspub.epa.gov/ords/pesticides/cswu';
+// Collects every object in EPA's answer, whatever its nesting, and reads fields by name in any letter case.
+const epaWalk = (o, out = []) => { if (Array.isArray(o)) o.forEach(x => epaWalk(x, out)); else if (o && typeof o === 'object') { out.push(o); Object.values(o).forEach(v => epaWalk(v, out)); } return out; };
+const ek = (o, k) => { for (const [kk, v] of Object.entries(o || {})) if (kk.toUpperCase().replace(/\s/g, '') === k) return v; };
+const ekS = (o, k) => { const v = ek(o, k); return v != null && typeof v !== 'object' ? String(v).trim() : ''; };
+async function epaGet(path) { const r = await fetch(EPA_API + path, { headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+function epaSet(id, val, force) { const el = document.getElementById(id); if (!el || !val) return false; if (el.type === 'checkbox') { if (!el.checked) el.checked = !!val; return true; } if (el.tagName === 'SELECT') { const o = [...el.options].find(x => x.value.toLowerCase() === String(val).toLowerCase() || x.text.toLowerCase() === String(val).toLowerCase()); if (o && (force || !el.value)) el.value = o.value; return !!o; } if (force || !el.value.trim()) el.value = val; return true; }
+async function epaFill(regIn) {
+  const st = document.getElementById('epaStat'), reg = (regIn || document.getElementById('p_epa')?.value || '').trim();
+  if (!reg) { st.textContent = 'Enter the EPA Reg. No. first (it\'s on the label, e.g. 264-829).'; return; }
+  st.textContent = 'Looking up ' + reg + ' at EPA…';
+  try {
+    const all = epaWalk(await epaGet('/ppls/' + encodeURIComponent(reg))), first = k => { for (const o of all) { const v = ekS(o, k); if (v) return v; } return ''; };
+    const name = first('PRODUCTNAME'); if (!name) throw new Error('not found');
+    const ais = all.filter(o => ekS(o, 'ACTIVE_ING')).map(o => `${ekS(o, 'ACTIVE_ING')}${ekS(o, 'ACTIVE_ING_PERCENT') ? ' ' + ekS(o, 'ACTIVE_ING_PERCENT') + '%' : ''}`);
+    const co = all.find(o => ek(o, 'COMPANYINFO')), coName = co ? (epaWalk(ek(co, 'COMPANYINFO')).map(o => ekS(o, 'NAME')).find(Boolean) || '') : '';
+    const pdfs = all.filter(o => ekS(o, 'PDFFILE')).map(o => ({ f: ekS(o, 'PDFFILE'), d: ekS(o, 'PDFFILE_ACCEPTED_DATE') })).sort((a, b) => b.d.localeCompare(a.d));
+    const types = all.map(o => ekS(o, 'TYPE')).filter(Boolean).join(' '), sites = all.map(o => ekS(o, 'SITE')).filter(Boolean).join(' | ');
+    const type = /herbicide/i.test(types) ? 'Herbicide' : /insecticide/i.test(types) ? 'Insecticide' : /fungicide/i.test(types) ? 'Fungicide' : '';
+    const crops = [['corn', /corn/i], ['soybean', /soybean/i], ['wheat', /wheat/i], ['sugarbeet', /sugar ?beet/i], ['sunflower', /sunflower/i]].filter(([, r]) => r.test(sites)).map(([k]) => cropLabel(k).toLowerCase());
+    const sig = first('SIGNAL_WORD'), rup = /^y/i.test(first('RUP_YN')), status = first('PRODUCT_STATUS');
+    const pdf = pdfs[0]?.f ? (/^https?:/.test(pdfs[0].f) ? pdfs[0].f : 'https://www3.epa.gov/pesticides/chem_search/ppls/' + pdfs[0].f.toLowerCase()) : '';
+    epaSet('p_epa', reg); epaSet('p_name', name.replace(/\b\w+/g, w => w.length > 3 ? w[0] + w.slice(1).toLowerCase() : w)); epaSet('p_maker', coName); epaSet('p_ai', ais.join(', ')); epaSet('p_form', first('FORMULATION'));
+    epaSet('p_type', type); epaSet('p_signal', sig ? sig[0].toUpperCase() + sig.slice(1).toLowerCase() : ''); if (rup) epaSet('p_rup', true); epaSet('p_crops', crops.join(', ')); epaSet('p_labelUrl', pdf);
+    st.innerHTML = `<b>Filled from EPA:</b> ${esc(name)}${status ? ' · ' + esc(status) : ''}${/cancel/i.test(status) ? ' <b style="color:var(--red)">— this registration is cancelled</b>' : ''}. Check it against the label, then add the rates, REI and PHI from the label${pdf ? ` (<a href="${pdf}" target="_blank" rel="noopener">open the label ↗</a>)` : ''}.`;
+  } catch (e) {
+    st.innerHTML = `Couldn't get ${esc(reg)} from EPA's product lookup (${esc(e.message || 'no answer')}). <a href="${eaLink(reg)}" target="_blank" rel="noopener">Open EPA's page for it ↗</a> and copy the details in.`;
+  }
+}
+async function epaSearch() {
+  const q = document.getElementById('epaQ')?.value.trim(), st = document.getElementById('epaStat'), res = document.getElementById('epaRes');
+  if (!q || q.length < 3) { st.textContent = 'Type at least 3 letters of the product name.'; return; }
+  st.textContent = 'Searching EPA for "' + q + '"…'; res.innerHTML = '';
+  try {
+    const all = epaWalk(await epaGet('/ProductSearch/partialprodsearch/v2/riname/' + encodeURIComponent(q))), seen = new Set();
+    const hits = all.map(o => ({ reg: ekS(o, 'EPAREGNO') || ekS(o, 'REG_NUM') || ekS(o, 'REGNUM'), name: ekS(o, 'PRODUCTNAME') || ekS(o, 'PRODUCT_NAME'), status: ekS(o, 'PRODUCT_STATUS') || ekS(o, 'STATUS') }))
+      .filter(h => h.reg && h.name && !seen.has(h.reg) && seen.add(h.reg)).sort((a, b) => (/cancel/i.test(a.status) - /cancel/i.test(b.status)) || a.name.localeCompare(b.name)).slice(0, 30);
+    st.textContent = hits.length ? `${hits.length}${hits.length === 30 ? '+' : ''} found — tap one to fill the form.` : 'Nothing found at EPA under that name. Try fewer letters, or enter the EPA Reg. No. from the label.';
+    res.innerHTML = hits.map(h => `<button type="button" class="item" data-act="epaPick" data-id="${esc(h.reg)}"><div><b>${esc(h.name)}</b><div class="small muted">EPA Reg. No. ${esc(h.reg)}${h.status ? ' · ' + esc(h.status) : ''}</div></div></button>`).join('');
+  } catch (e) { st.innerHTML = `Couldn't search EPA from here (${esc(e.message || 'no answer')}). <a href="https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:1" target="_blank" rel="noopener">Search on EPA's site ↗</a>, then enter the EPA Reg. No. and tap Fill from EPA.`; }
 }
 function saveProduct() {
   const v = k => document.getElementById('p_' + k)?.value.trim() || '';
   const o = { ...(view.id ? products.get(view.id) : { id: uid(), created: today() }), updated: new Date().toISOString(), rup: document.getElementById('p_rup').checked };
-  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'rate', 'unit', 'rateMin', 'rateMax', 'rei', 'phi', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes'].forEach(k => o[k] = v(k));
+  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes'].forEach(k => o[k] = v(k));
+  // Rates by crop; the "any other crop" row is the product's general rates.
+  const cell = (f, k) => document.querySelector(`.pr-${f}[data-crop="${k}"]`)?.value.trim() || '';
+  ['rate', 'rateMin', 'rateMax', 'phi'].forEach(f => o[f] = cell(f, ''));
+  o.cropRates = Object.fromEntries(Object.keys(CROPS).filter(k => k !== 'other').map(k => [k, Object.fromEntries(['rate', 'rateMin', 'rateMax', 'phi'].map(f => [f, cell(f, k)]).filter(([, x]) => x))]).filter(([, r]) => Object.keys(r).length));
+  if (!o.crops && Object.keys(o.cropRates).length) o.crops = Object.keys(o.cropRates).map(cropLabel).join(', ').toLowerCase();
   if (!o.name) { toast('Add the product name'); return; }
   put('products', o); toast('Product saved'); ptab = 'products'; go({ name: 'products' });
 }
 // Tank mixes
 let xdraft = null;
 const mixREI = m => Math.max(0, ...(m.items || []).map(i => num(products.get(i.productId)?.rei ?? i.rei) || 0)) || 0;
-function rangeWarn(pr, rate) { const r = num(rate), lo = num(pr?.rateMin), hi = num(pr?.rateMax); return r == null || !pr ? '' : hi != null && r > hi ? `Above the label's highest rate (${pr.rateMax} ${pr.unit})` : lo != null && r < lo ? `Below the label's lowest rate (${pr.rateMin} ${pr.unit})` : ''; }
+// A product's rates for one crop: the crop's own row, filled in from the product's general rates where blank.
+function rateFor(pr, crop) {
+  const c = (crop && pr?.cropRates?.[crop]) || {}, pick = k => (c[k] ?? '') !== '' ? c[k] : pr?.[k] ?? '';
+  return { rate: pick('rate'), rateMin: pick('rateMin'), rateMax: pick('rateMax'), phi: pick('phi'), own: !!(crop && pr?.cropRates?.[crop]) };
+}
+function rangeWarn(pr, rate, crop) {
+  if (!pr) return ''; const r = num(rate), R = rateFor(pr, crop), lo = num(R.rateMin), hi = num(R.rateMax), on = crop && R.own ? ` for ${cropLabel(crop).toLowerCase()}` : '';
+  return r == null ? '' : hi != null && r > hi ? `Above the label's highest rate${on} (${R.rateMax} ${pr.unit})` : lo != null && r < lo ? `Below the label's lowest rate${on} (${R.rateMin} ${pr.unit})` : '';
+}
 function mixForm() {
   if (!xdraft || xdraft._for !== (view.id || 'new')) { const m = view.id ? mixes.get(view.id) : null; xdraft = m ? JSON.parse(JSON.stringify(m)) : { id: uid(), items: [{ productId: '', rate: '', unit: '' }], crops: [], carrier: '15' }; xdraft._for = view.id || 'new'; }
   const m = xdraft, pl = productList();
@@ -1035,7 +1099,7 @@ function mixForm() {
   <p class="small muted" style="margin:0 0 4px">Leave everything unticked to offer this mix everywhere. Tick a grower for all their farms, or just certain farms. On those farms it's listed first.</p>
   <div class="fpick">${growerList().map(g => `<label class="chk"><input type="checkbox" class="x-scope" value="${esc(g.id)}|" ${(m.scope || []).includes(g.id + '|') ? 'checked' : ''}> <b>${esc(g.name)}</b> <span class="small muted">all farms</span></label>${(g.farms || []).map(fm => `<label class="chk" style="padding-left:22px"><input type="checkbox" class="x-scope" value="${esc(g.id)}|${esc(fm)}" ${(m.scope || []).includes(g.id + '|' + fm) ? 'checked' : ''}> ${esc(fm)}</label>`).join('')}`).join('') || '<p class="small muted">Add growers first to keep a mix to certain farms.</p>'}</div>
   <h3 style="font-size:20px;margin:14px 0 6px">Products, in mixing order</h3>
-  ${m.items.map((it, i) => { const pr = products.get(it.productId), w = rangeWarn(pr, it.rate); return `<div class="mixrow" data-i="${i}">
+  ${m.items.map((it, i) => { const pr = products.get(it.productId), w = [...new Set(((m.crops || []).length ? m.crops : ['']).map(c => rangeWarn(pr, it.rate, c)).filter(Boolean))].join(' · '); return `<div class="mixrow" data-i="${i}">
     <select class="x-prod" data-i="${i}" aria-label="Product ${i + 1}"><option value="">Pick a product…</option>${pl.map(p => `<option value="${esc(p.id)}" ${p.id === it.productId ? 'selected' : ''}>${esc(p.name)}${p.type ? ' · ' + esc(p.type) : ''}</option>`).join('')}</select>
     <input class="x-rate" inputmode="decimal" value="${esc(it.rate || '')}" placeholder="Rate" aria-label="Rate">
     <select class="x-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (it.unit || pr?.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span>
@@ -1068,11 +1132,11 @@ function mixOptions(crop, f) {
   return grp(`For ${where || 'this farm'} — ${cropLabel(crop) || 'this crop'}`, mine) + grp(`For ${cropLabel(crop) || 'this crop'}`, gen) + grp('Other mixes', rest);
 }
 // Copies the mix into the visit as it stands today, so later library edits don't change past recommendations.
-function useMix(id, target) {
+function useMix(id, target, crop) {
   const d = target || draft;
   const m = mixes.get(id); if (!m) return;
-  const items = (m.items || []).map(i => { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: p.phi || '', rup: !!p.rup }; });
-  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', items };
+  const items = (m.items || []).map(i => { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: rateFor(p, crop).phi || '', rup: !!p.rup }; });
+  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', crop: crop || '', items };
   const w = mixWording(d.mix), cur = (document.getElementById('v_rec')?.value || d.rec || '').trim();
   d.rec = !cur || (old && cur === mixWording(old)) ? w : cur + '\n\n' + w;
   toast(`${m.name} added to the recommendation`);
@@ -1081,7 +1145,7 @@ const mixTotals = (it, acres) => { const r = num(it.rate), a = num(acres); if (r
 function visitMixTable(d, f) {
   const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0));
   return `<div class="mixbox"><div class="row" style="justify-content:space-between"><b>Tank mix: ${esc(m.name)}</b><button type="button" class="btn sm warn" data-act="vMixClear">Remove mix</button></div>
-  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate); return `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate, m.crop); return `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
   <p class="small muted" style="margin:6px 0 0">${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates here can be changed for this visit only.</p></div>`;
 }
 function reportMixTable(v, f) {
@@ -1619,6 +1683,8 @@ const acts = {
     const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
   declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
+  epaFill: () => epaFill(), epaSearch: () => epaSearch(), epaPick: reg => { document.getElementById('p_epa').value = reg; document.getElementById('epaRes').innerHTML = ''; epaFill(reg); },
+  dupProduct: id => go({ name: 'productForm', copy: id }),
   products: () => go({ name: 'products' }), pTab: t => { ptab = t; render(); },
   newProduct: () => go({ name: 'productForm' }), editProduct: id => go({ name: 'productForm', id }),
   delProduct: id => { if (armed !== 'P' + id) { armed = 'P' + id; render(); return; } if ([...mixes.values()].some(m => (m.items || []).some(i => i.productId === id))) { toast('A tank mix still uses this product — take it out of the mix first'); armed = null; render(); return; } del('products', id); toast('Product deleted'); go({ name: 'products' }); },
@@ -1663,7 +1729,7 @@ document.addEventListener('submit', e => {
   if (id === 'fform') saveField(); else if (id === 'vform') saveVisit(); else if (id === 'bform') saveBulk(); else if (id === 'authform') submitAuth();
   else if (id === 'gform') saveGrower();
   else if (id === 'nform') saveNote();
-  else if (id === 'pform') saveProduct();
+  else if (id === 'pform') { if (document.activeElement?.id === 'epaQ') epaSearch(); else if (document.activeElement?.id === 'p_epa' && !products.get(view.id)) epaFill(); else saveProduct(); }
   else if (id === 'xform') saveMix();
   else if (id === 'rform') saveRec();
   else if (id === 'hform') saveHist(e.submitter?.dataset.again === '1');
@@ -1684,8 +1750,8 @@ app.addEventListener('change', async e => {
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
   if (e.target.classList.contains('m-type')) { const em = e.target.dataset.id, old = members.get(em); if (old) { const m = memberFrom(em, e.target.value, old); put('members', m); toast(`${em} is now ${m.role === 'grower' ? 'a grower account for ' + m.growerName : 'a scout'}`); render(); } }
-  if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = pr.rate || ''; } render(); return; }
-  if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); useMix(e.target.value, rdraft); } else { readVisit(); useMix(e.target.value); } render(); return; }
+  if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = rateFor(pr, (xdraft.crops || [])[0]).rate || ''; } render(); return; }
+  if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); useMix(e.target.value, rdraft, cropOf(f, yearOf(v ? v.date : rdraft.date || today())) || ''); } else { readVisit(); useMix(e.target.value, null, cropOf(fields.get(draft.fieldId), yearOf(draft.date)) || ''); } render(); return; }
   if (view.name === 'recForm' && (id === 'r_grower' || e.target.classList.contains('r-f'))) { readRec(); if (id === 'r_grower') rdraft.fieldIds = []; render(); return; }
   if (id === 'h_type') { const keep = ['year', 'date', 'details'].map(k => [k, document.getElementById('h_' + k)?.value || '']); view.htype = e.target.value; render(); keep.forEach(([k, val]) => { const x = document.getElementById('h_' + k); if (x) x.value = val; }); return; }
   if (id === 't_year') { tf.year = e.target.value; render(); return; } if (id === 't_grower') { tf.grower = e.target.value; render(); return; } if (id === 't_sent') { tf.sent = e.target.value; render(); return; }
