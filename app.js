@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17d'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17e'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,7 +39,8 @@ const SEV = ['None', 'Low', 'Moderate', 'High'];
 const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
 const ACOL = { none: '#2d6a3a', monitor: '#c98a00', treat: '#b3261e', new: '#d9d4c3' };
 /* ---------- field colors on the map: by status, crop, farm or grower ---------- */
-const CROPCOL = { corn: '#f2c230', soybean: '#43b05c', wheat: '#c98d4e', sugarbeet: '#9b4dca', sunflower: '#f07f1a', other: '#4fa3d9' };
+// Chosen to tell apart at a glance over imagery: bright yellow corn, deep brown wheat, red-orange sunflower.
+const CROPCOL = { corn: '#ffe600', soybean: '#2ecc40', wheat: '#7a4a1e', sugarbeet: '#b04fd6', sunflower: '#ff5a1f', other: '#3fa9f5' };
 const PALETTE = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990', '#9a6324', '#800000', '#aaffc3', '#000075', '#ffd8b1'];
 const NOCOL = '#d9d4c3';
 const hashCol = t => { let h = 0; for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
@@ -301,7 +302,7 @@ function drawFieldLayer() {
     const fc = fieldColor(f), p = geomOf(f), col = fc.col, by = colorBy();
     if (!drawing && !legend.has(fc.key)) legend.set(fc.key, fc);
     let shape;
-    if (p.length) shape = L.polygon(M.toLL(p), { color: col === NOCOL ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : by === 'status' ? .18 : .38, interactive: !drawing });
+    if (p.length) shape = L.polygon(M.toLL(p), { color: col === NOCOL ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : by === 'status' ? .18 : .45, interactive: !drawing });
     else { const c = locOf(f); if (!c) continue; shape = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: col, fillOpacity: 1, interactive: !drawing }); }
     shape.bindTooltip(esc(f.name), { permanent: true, direction: 'center', className: 'flabel', interactive: false });
     if (!drawing) shape.on('click', e => { L.DomEvent.stopPropagation(e); mapState.panel = { field: f.id }; drawPanel(); });
