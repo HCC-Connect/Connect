@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17e'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-17f'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -75,9 +75,9 @@ fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Pro
 
 /* ---------- state ---------- */
 let store = null, user = null, denied = false;
-const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map();
+const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map(), products = new Map(), mixes = new Map();
 const requests = new Map();
-const MAPS = { fields, visits, members, growers: growerRecs, notes, requests };
+const MAPS = { fields, visits, members, growers: growerRecs, notes, requests, products, mixes };
 const loaded = { fields: false, visits: false, growers: false }, fromServer = {}, pendingCols = new Set();
 /* ---------- who is signed in: owner, scout or grower ---------- */
 let me = { role: 'owner' };
@@ -91,7 +91,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower']);
+const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'newMix', 'editMix', 'delMix', 'xAdd']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -158,14 +158,14 @@ function render() {
 }
 function draw() {
   teardown();
-  ['map', 'home', 'reports', 'growers', 'journal', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm')));
+  ['map', 'home', 'reports', 'growers', 'journal', 'products', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm') || (n === 'products' && ['productForm', 'mixForm'].includes(view.name))));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st); badge();
   const nj = document.getElementById('n-journal'); if (nj) nj.hidden = !isBoss();
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm } : { reports: reportsView, map: mapView, home, field, report, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, mixForm } : { reports: reportsView, map: mapView, home, field, report, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
@@ -571,7 +571,9 @@ function visitForm() {
       <div><label for="v_action">Status</label><select id="v_action">${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === d.action ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label for="v_follow">Re-scout / follow-up by</label><input id="v_follow" type="date" value="${esc(d.followUp || '')}"></div></div>
     <div class="row small" style="margin-bottom:10px">Quick follow-up: ${[3, 5, 7, 14].map(n => `<button type="button" class="btn sm" data-act="fu" data-id="${n}">+${n} days</button>`).join('')}</div>
-    <label for="v_rec">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>
+    ${mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop)}</select>` : isBoss() ? '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>' : ''}
+    ${d.mix ? visitMixTable(d, f) : ''}
+    <label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
   ${!isBoss() ? '' : (() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
     <p class="small muted" style="margin:0 0 8px">Anything worth remembering about this field beyond this season. Saved to the field's journal with the visit.</p>
@@ -602,6 +604,10 @@ function readVisit() {
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
   readNb();
+  // Changing a rate here also updates the recommendation wording, unless it was rewritten by hand.
+  const before = draft.mix ? mixWording(draft.mix) : null;
+  document.querySelectorAll('.vm-rate').forEach(r => { const it = draft.mix?.items[+r.dataset.i]; if (it) it.rate = r.value.trim(); });
+  if (before && (draft.rec || '').trim() === before) draft.rec = mixWording(draft.mix);
 }
 let vmap = null, pinLayer = null;
 function bindVisit() {
@@ -787,6 +793,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   ${nbShow.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
   <table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3><p style="white-space:pre-wrap;margin:0">${esc(v.rec || 'Continue regular scouting.')}</p>
+  ${v.mix?.items?.length ? reportMixTable(v, f) : ''}
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
 function report() {
@@ -813,6 +820,7 @@ function reportText(v) {
   const obs = (v.obs || []).filter(o => o.issue || o.meas);
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
+  if (v.mix?.items?.length) { L2.push('', `Tank mix: ${v.mix.name}${v.mix.carrier ? ` in ${v.mix.carrier} gal/ac` : ''}`); v.mix.items.forEach(i => L2.push(`• ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
   if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
   const sc = nbSorted(nbList(v).filter(x => x.crop)).map(x => `${x.dir}: ${x.crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
   L2.push('', 'Recommendation:', v.rec || 'Continue regular scouting.');
@@ -890,6 +898,132 @@ function follow() {
     return `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(fname(v.fieldId))}</h3><div class="small muted">${esc(f.grower || '')} · last visit ${fmt(v.date)}${v.stage ? ' at ' + esc(v.stage) : ''}</div>
     <div class="small">${(v.obs || []).filter(o => o.issue).map(o => esc(o.issue)).join(', ') || 'Re-scout'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'} to re-check` : ''}</div></div>
     <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>`;
+}
+
+/* ---------- Products and tank mixes ---------- */
+const PTYPES = ['Herbicide', 'Insecticide', 'Fungicide', 'Adjuvant', 'Fertilizer', 'Seed treatment', 'Other'];
+const UNITS = ['fl oz', 'oz', 'pt', 'qt', 'gal', 'lb', '% v/v'];
+// Converts a total to the next bigger unit where that reads better (e.g. 312 fl oz → 2.4 gal).
+const bigUnit = (n, u) => u === 'fl oz' && n >= 128 ? [n / 128, 'gal'] : u === 'pt' && n >= 8 ? [n / 8, 'gal'] : u === 'qt' && n >= 4 ? [n / 4, 'gal'] : u === 'oz' && n >= 16 ? [n / 16, 'lb'] : [n, u];
+const num = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return isFinite(n) ? n : null; };
+const fmtN = n => n >= 100 ? Math.round(n).toLocaleString() : (+n.toFixed(n >= 10 ? 1 : 2)).toString();
+const eaLink = reg => `https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:102:::NO::P102_REG_NUM:${encodeURIComponent(reg)}`;
+const LABEL_SITES = [['CDMS label database', 'https://www.cdms.net/Label-Database'], ['Greenbook', 'https://www.greenbook.net/']];
+const productList = () => [...products.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+const mixList = () => [...mixes.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+let ptab = 'products', pq = '';
+function productsView() {
+  const boss = isBoss(), q = pq.toLowerCase();
+  const tabs = `<div class="row" style="margin-bottom:12px"><button class="btn sm ${ptab === 'products' ? 'on' : ''}" data-act="pTab" data-id="products">Products (${products.size})</button><button class="btn sm ${ptab === 'mixes' ? 'on' : ''}" data-act="pTab" data-id="mixes">Tank mixes (${mixes.size})</button><input id="pq" type="search" placeholder="Search" value="${esc(pq)}" style="flex:1 1 200px" aria-label="Search products and mixes"></div>`;
+  if (ptab === 'mixes') {
+    const l = mixList().filter(m => !q || [m.name, m.target, ...(m.items || []).map(i => products.get(i.productId)?.name)].join(' ').toLowerCase().includes(q));
+    return `<div class="title"><h2>Tank mixes</h2>${boss ? '<button class="btn go" data-act="newMix">+ New tank mix</button>' : ''}</div>${tabs}
+    <div class="list">${l.map(m => `<button class="item" data-act="${boss ? 'editMix' : 'pTab'}" data-id="${boss ? esc(m.id) : 'mixes'}"><div><h3>${esc(m.name)}</h3><div class="small muted">${esc([(m.crops || []).map(cropLabel).join(', '), m.target].filter(Boolean).join(' · '))}</div>
+      <div class="small">${(m.items || []).map(i => `${esc(products.get(i.productId)?.name || '?')} ${esc(i.rate || '')} ${esc(i.unit || '')}`).join(' + ')}${m.carrier ? ` · ${esc(m.carrier)} gal/ac` : ''}</div></div>${mixREI(m) ? `<span class="small muted">REI ${mixREI(m)} h</span>` : ''}</button>`).join('')
+      || `<div class="empty"><h2>No tank mixes${q ? ' match' : ' yet'}</h2><p class="muted">${boss ? 'Build your go-to mixes once (products, rates, water), then add one to a recommendation in two taps.' : 'Hoversten Crop Consulting sets these up.'}</p></div>`}</div>`;
+  }
+  const l = productList().filter(p => !q || [p.name, p.ai, p.epa, p.type, p.maker].join(' ').toLowerCase().includes(q));
+  return `<div class="title"><h2>Products</h2>${boss ? '<button class="btn go" data-act="newProduct">+ New product</button>' : ''}</div>${tabs}
+  <div class="list">${l.map(p => `<button class="item" data-act="${boss ? 'editProduct' : 'pTab'}" data-id="${boss ? esc(p.id) : 'products'}"><div><h3>${esc(p.name)}${p.rup ? ' <span class="pill p-treat">RUP</span>' : ''}</h3>
+    <div class="small muted">${esc([p.type, p.ai, p.epa ? 'EPA Reg. No. ' + p.epa : ''].filter(Boolean).join(' · '))}</div>
+    <div class="small">${p.rate ? `${esc(p.rate)} ${esc(p.unit || '')}/ac` : ''}${p.rateMin || p.rateMax ? ` (label ${esc(p.rateMin || '?')}–${esc(p.rateMax || '?')})` : ''}${p.rei ? ` · REI ${esc(p.rei)} h` : ''}${p.phi ? ` · PHI ${esc(p.phi)}` : ''}</div></div>
+    ${p.epa ? `<a class="btn sm" href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA label ↗</a>` : ''}</button>`).join('')
+    || `<div class="empty"><h2>No products${q ? ' match' : ' yet'}</h2><p class="muted">${boss ? 'Add the herbicides, insecticides, fungicides and adjuvants you recommend, with EPA numbers, rates and REI.' : 'Hoversten Crop Consulting sets these up.'}</p></div>`}</div>
+  <p class="small muted">Label lookups: ${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')} · <a href="https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:1" target="_blank" rel="noopener">EPA label search ↗</a>. Always check the current label before recommending.</p>`;
+}
+function productForm() {
+  const p = view.id ? products.get(view.id) || {} : {};
+  const inp = (k, l, x = '', t = 'text') => `<div><label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(p[k] ?? '')}" ${x}></div>`;
+  return `<div class="title"><h2>${view.id ? 'Edit product' : 'New product'}</h2></div>
+  <form id="pform" class="sec"><div class="grid">
+    ${inp('name', 'Product name', 'required placeholder="e.g. Liberty 280 SL"')}
+    <div><label for="p_type">Type</label><select id="p_type">${PTYPES.map(t => `<option ${t === p.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    ${inp('maker', 'Company')}${inp('epa', 'EPA Reg. No.', 'placeholder="e.g. 264-829" inputmode="text"')}
+    ${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}
+    ${inp('rate', 'Usual rate per acre', 'inputmode="decimal"')}
+    <div><label for="p_unit">Rate unit</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+    ${inp('rateMin', 'Label rate: lowest', 'inputmode="decimal"')}${inp('rateMax', 'Label rate: highest', 'inputmode="decimal"')}
+    ${inp('rei', 'REI (hours)', 'inputmode="numeric"')}${inp('phi', 'PHI', 'placeholder="e.g. soybean 70 days; corn 60 days"')}
+    <div><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
+    ${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}
+    ${inp('labelUrl', 'Label link (PDF)', 'placeholder="https://…"', 'url')}${inp('sdsUrl', 'SDS link', 'placeholder="https://…"', 'url')}
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label>
+  <div style="margin-top:12px"><label for="p_notes">Notes</label><textarea id="p_notes" placeholder="Mixing order, adjuvant requirements, rotation restrictions…">${esc(p.notes || '')}</textarea></div>
+  <p class="small muted">Find the label: ${p.epa ? `<a href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA, by reg. no. ↗</a> · ` : ''}${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')}</p>
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save product</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delProduct" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'P' + view.id ? 'Tap again to delete' : 'Delete product'}</button>` : ''}</div></form>`;
+}
+function saveProduct() {
+  const v = k => document.getElementById('p_' + k)?.value.trim() || '';
+  const o = { ...(view.id ? products.get(view.id) : { id: uid(), created: today() }), updated: new Date().toISOString(), rup: document.getElementById('p_rup').checked };
+  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'rate', 'unit', 'rateMin', 'rateMax', 'rei', 'phi', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes'].forEach(k => o[k] = v(k));
+  if (!o.name) { toast('Add the product name'); return; }
+  put('products', o); toast('Product saved'); ptab = 'products'; go({ name: 'products' });
+}
+// Tank mixes
+let xdraft = null;
+const mixREI = m => Math.max(0, ...(m.items || []).map(i => num(products.get(i.productId)?.rei ?? i.rei) || 0)) || 0;
+function rangeWarn(pr, rate) { const r = num(rate), lo = num(pr?.rateMin), hi = num(pr?.rateMax); return r == null || !pr ? '' : hi != null && r > hi ? `Above the label's highest rate (${pr.rateMax} ${pr.unit})` : lo != null && r < lo ? `Below the label's lowest rate (${pr.rateMin} ${pr.unit})` : ''; }
+function mixForm() {
+  if (!xdraft || xdraft._for !== (view.id || 'new')) { const m = view.id ? mixes.get(view.id) : null; xdraft = m ? JSON.parse(JSON.stringify(m)) : { id: uid(), items: [{ productId: '', rate: '', unit: '' }], crops: [], carrier: '15' }; xdraft._for = view.id || 'new'; }
+  const m = xdraft, pl = productList();
+  if (!pl.length) return `<div class="title"><h2>New tank mix</h2></div><div class="empty"><h2>Add products first</h2><p class="muted">A tank mix is built from products in your library.</p><button class="btn go" data-act="newProduct">+ New product</button></div>`;
+  return `<div class="title"><h2>${view.id ? 'Edit tank mix' : 'New tank mix'}</h2></div>
+  <form id="xform" class="sec"><div class="grid">
+    <div><label for="x_name">Mix name</label><input id="x_name" required value="${esc(m.name || '')}" placeholder="e.g. Soybean POST — waterhemp"></div>
+    <div><label for="x_target">Target / purpose</label><input id="x_target" value="${esc(m.target || '')}" placeholder="e.g. Waterhemp, lambsquarters up to 4 in"></div>
+    <div><label for="x_carrier">Water (gal/ac)</label><input id="x_carrier" inputmode="decimal" value="${esc(m.carrier || '')}"></div></div>
+  <label style="margin-top:12px">Crops</label><div class="row">${Object.keys(CROPS).filter(k => k !== 'other').map(k => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 10px 0 0;color:inherit"><input type="checkbox" class="x-crop" value="${k}" ${(m.crops || []).includes(k) ? 'checked' : ''}> ${cropLabel(k)}</label>`).join('')}</div>
+  <h3 style="font-size:20px;margin:14px 0 6px">Products, in mixing order</h3>
+  ${m.items.map((it, i) => { const pr = products.get(it.productId), w = rangeWarn(pr, it.rate); return `<div class="mixrow" data-i="${i}">
+    <select class="x-prod" data-i="${i}" aria-label="Product ${i + 1}"><option value="">Pick a product…</option>${pl.map(p => `<option value="${esc(p.id)}" ${p.id === it.productId ? 'selected' : ''}>${esc(p.name)}${p.type ? ' · ' + esc(p.type) : ''}</option>`).join('')}</select>
+    <input class="x-rate" inputmode="decimal" value="${esc(it.rate || '')}" placeholder="Rate" aria-label="Rate">
+    <select class="x-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (it.unit || pr?.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span>
+    <button type="button" class="btn sm warn" data-act="xDel" data-id="${i}" aria-label="Remove">×</button>
+    ${w ? `<div class="small" style="grid-column:1/-1;color:var(--red)">⚠ ${esc(w)}</div>` : ''}</div>`; }).join('')}
+  <button type="button" class="btn sm" data-act="xAdd" style="margin-top:6px">+ Add a product</button>
+  <div style="margin-top:12px"><label for="x_rec">Recommendation wording (optional)</label><textarea id="x_rec" style="min-height:60px" placeholder="Filled into the recommendation when you use this mix. Leave blank to use the products and rates.">${esc(m.recText || '')}</textarea></div>
+  <div style="margin-top:10px"><label for="x_notes">Notes</label><textarea id="x_notes" style="min-height:50px" placeholder="Timing, weather limits, spray-quality tips…">${esc(m.notes || '')}</textarea></div>
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save tank mix</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delMix" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'X' + view.id ? 'Tap again to delete' : 'Delete tank mix'}</button>` : ''}</div></form>`;
+}
+function readMix() {
+  if (!xdraft) return; const g = id => document.getElementById(id)?.value.trim() ?? '';
+  Object.assign(xdraft, { name: g('x_name'), target: g('x_target'), carrier: g('x_carrier'), recText: g('x_rec'), notes: g('x_notes'), crops: [...document.querySelectorAll('.x-crop:checked')].map(c => c.value) });
+  document.querySelectorAll('.mixrow').forEach(r => { const it = xdraft.items[+r.dataset.i]; if (it) Object.assign(it, { productId: r.querySelector('.x-prod').value, rate: r.querySelector('.x-rate').value.trim(), unit: r.querySelector('.x-unit').value }); });
+}
+function saveMix() {
+  readMix(); const m = { ...xdraft }; delete m._for;
+  m.items = m.items.filter(i => i.productId);
+  if (!m.name) { toast('Name the tank mix'); return; } if (!m.items.length) { toast('Add at least one product'); return; }
+  m.updated = new Date().toISOString(); put('mixes', m); xdraft = null; toast('Tank mix saved'); ptab = 'mixes'; go({ name: 'products' });
+}
+const mixWording = m => m.recText || `Apply ${m.name}: ${m.items.map(i => `${i.name} at ${i.rate} ${i.unit}/ac`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
+function mixOptions(crop) {
+  const l = mixList(), fit = l.filter(m => (m.crops || []).includes(crop)), rest = l.filter(m => !fit.includes(m));
+  const o = m => `<option value="${esc(m.id)}">${esc(m.name)}${m.target ? ' — ' + esc(m.target) : ''}</option>`;
+  return fit.length ? `<optgroup label="For ${esc(cropLabel(crop) || 'this crop')}">${fit.map(o).join('')}</optgroup>${rest.length ? `<optgroup label="Other mixes">${rest.map(o).join('')}</optgroup>` : ''}` : l.map(o).join('');
+}
+// Copies the mix into the visit as it stands today, so later library edits don't change past recommendations.
+function useMix(id) {
+  const m = mixes.get(id); if (!m) return;
+  const items = (m.items || []).map(i => { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: p.phi || '', rup: !!p.rup }; });
+  const old = draft.mix; draft.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', items };
+  const w = mixWording(draft.mix), cur = (document.getElementById('v_rec')?.value || draft.rec || '').trim();
+  draft.rec = !cur || (old && cur === mixWording(old)) ? w : cur + '\n\n' + w;
+  toast(`${m.name} added to the recommendation`);
+}
+const mixTotals = (it, acres) => { const r = num(it.rate), a = num(acres); if (r == null || !a || it.unit === '% v/v') return ''; const [n, u] = bigUnit(r * a, it.unit); return `${fmtN(n)} ${u}`; };
+function visitMixTable(d, f) {
+  const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0));
+  return `<div class="mixbox"><div class="row" style="justify-content:space-between"><b>Tank mix: ${esc(m.name)}</b><button type="button" class="btn sm warn" data-act="vMixClear">Remove mix</button></div>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate); return `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
+  <p class="small muted" style="margin:6px 0 0">${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates here can be changed for this visit only.</p></div>`;
+}
+function reportMixTable(v, f) {
+  const m = v.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), phis = m.items.filter(i => i.phi).map(i => `${i.name}: ${i.phi}`);
+  return `<h3 style="font-size:20px;margin:14px 0 6px">Tank mix: ${esc(m.name)}</h3>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${m.items.map(i => `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}</td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+  <p class="small" style="margin:6px 0 0">${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `<b>REI: ${rei} hours</b> (longest in the mix). ` : ''}${phis.length ? `PHI — ${esc(phis.join('; '))}. ` : ''}Always read and follow the label.</p>`;
 }
 
 /* ---------- NDSU pest guides (the publication pages always carry the current year's edition) ---------- */
@@ -1266,6 +1400,15 @@ const acts = {
     const m = memberFrom(id, sel.value, { added: today(), by: user.email, name: r.name || '' }); put('members', m); del('requests', id); render();
     toast(`${r.name || id} approved as ${m.role === 'grower' ? 'grower (' + m.growerName + ')' : 'scout'} — they can tap Check again`); },
   declineReq: id => { if (armed !== 'r' + id) { armed = 'r' + id; render(); return; } const r = requests.get(id); put('requests', { ...r, status: 'declined', decidedAt: new Date().toISOString() }); armed = null; render(); toast('Request declined'); },
+  products: () => go({ name: 'products' }), pTab: t => { ptab = t; render(); },
+  newProduct: () => go({ name: 'productForm' }), editProduct: id => go({ name: 'productForm', id }),
+  delProduct: id => { if (armed !== 'P' + id) { armed = 'P' + id; render(); return; } if ([...mixes.values()].some(m => (m.items || []).some(i => i.productId === id))) { toast('A tank mix still uses this product — take it out of the mix first'); armed = null; render(); return; } del('products', id); toast('Product deleted'); go({ name: 'products' }); },
+  newMix: () => { xdraft = null; go({ name: 'mixForm' }); }, editMix: id => { xdraft = null; go({ name: 'mixForm', id }); },
+  delMix: id => { if (armed !== 'X' + id) { armed = 'X' + id; render(); return; } del('mixes', id); toast('Tank mix deleted'); ptab = 'mixes'; go({ name: 'products' }); },
+  xAdd: () => { readMix(); xdraft.items.push({ productId: '', rate: '', unit: '' }); render(); },
+  xDel: i => { readMix(); xdraft.items.splice(+i, 1); render(); },
+  vMixDel: i => { readVisit(); const before = mixWording(draft.mix); draft.mix.items.splice(+i, 1); if (!draft.mix.items.length) { if ((draft.rec || '').trim() === before) draft.rec = ''; delete draft.mix; } else if ((draft.rec || '').trim() === before) draft.rec = mixWording(draft.mix); render(); },
+  vMixClear: () => { readVisit(); if (draft.mix && (draft.rec || '').trim() === mixWording(draft.mix)) draft.rec = ''; delete draft.mix; render(); },
   showPending: () => { rf.status = 'r:pending'; rf.year = 'all'; render(); },
   journal: () => go({ name: 'journal' }), reports: () => { batch = null; go({ name: 'reports' }); },
   obsToJournal: () => { readVisit(); const t = [fmt(draft.date) + (draft.stage ? ' (' + draft.stage + ')' : '') + ':', ...draft.obs.filter(o => o.issue).map(o => `- ${o.issue} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.note ? ' — ' + o.note : ''}`), ...draft.pins.filter(p => p.label).map(p => `- Spot ${p.n}: ${p.label}`)].join('\n');
@@ -1291,6 +1434,8 @@ document.addEventListener('submit', e => {
   if (id === 'fform') saveField(); else if (id === 'vform') saveVisit(); else if (id === 'bform') saveBulk(); else if (id === 'authform') submitAuth();
   else if (id === 'gform') saveGrower();
   else if (id === 'nform') saveNote();
+  else if (id === 'pform') saveProduct();
+  else if (id === 'xform') saveMix();
   else if (id === 'rform') sendRequest();
   else if (id === 'mform') {
     const em = document.getElementById('m_email').value.trim().toLowerCase(), role = document.getElementById('m_role')?.value || 'scout', gid = document.getElementById('m_gid')?.value || '';
@@ -1300,7 +1445,7 @@ document.addEventListener('submit', e => {
     render(); toast(`${em} added — they can now create an account with that email${role === 'grower' ? ' and sign in to HCC Connect' : ''}`);
   }
 });
-app.addEventListener('input', e => { if (e.target.id === 'rq') { rf.q = e.target.value; render(); const q = document.getElementById('rq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+app.addEventListener('input', e => { if (e.target.id === 'pq') { pq = e.target.value; render(); const q = document.getElementById('pq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'rq') { rf.q = e.target.value; render(); const q = document.getElementById('rq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 app.addEventListener('change', async e => {
   const id = e.target.id;
   if (e.target.classList.contains('bpick') && batch) { e.target.checked ? batch.add(e.target.dataset.id) : batch.delete(e.target.dataset.id); const b = document.getElementById('bsend'); if (b) { b.disabled = !batch.size; b.textContent = `Send ${batch.size} report${batch.size === 1 ? '' : 's'}`; } return; }
@@ -1308,6 +1453,8 @@ app.addEventListener('change', async e => {
   if (id === 'fs') { filter.status = e.target.value; render(); }
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
   if (e.target.classList.contains('m-type')) { const em = e.target.dataset.id, old = members.get(em); if (old) { const m = memberFrom(em, e.target.value, old); put('members', m); toast(`${em} is now ${m.role === 'grower' ? 'a grower account for ' + m.growerName : 'a scout'}`); render(); } }
+  if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = pr.rate || ''; } render(); return; }
+  if (id === 'v_mix' && e.target.value) { readVisit(); useMix(e.target.value); render(); return; }
   if (id === 'ry') { rf.year = e.target.value; render(); } if (id === 'rg') { rf.grower = e.target.value; render(); } if (id === 'rs') { rf.status = e.target.value; render(); }
   if (id === 'n_grower') { const g = growerRecs.get(e.target.value); const dl = document.getElementById('nfarms'); if (dl) dl.innerHTML = (g?.farms || []).map(x => `<option value="${esc(x)}">`).join(''); }
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
@@ -1383,6 +1530,8 @@ function subscribeAll() {
     return;
   }
   subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('Grower records need the new Firebase rules — see the update steps'); }));
+  // Products and tank mixes: everyone on the team uses them; only you change them.
+  subs.push(store.subscribe('products', onData('products', products), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}));
   // Scouts only get the watch-outs; the rest of the journal is yours alone.
   subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }, me.role === 'owner' ? [] : [['watch', '==', true]]));
   if (store.mode === 'cloud' && me.role === 'owner') subs.push(store.subscribe('requests', rows => { requests.clear(); rows.forEach(r => requests.set(r.id, r)); badge(); if (view.name === 'settings') render(); }, () => {}));
