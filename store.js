@@ -1,7 +1,7 @@
 // Data layer. "cloud" = Firebase (syncs between devices, works offline and
 // catches up when signal returns). "local" = this device only (IndexedDB).
 const FB = 'https://www.gstatic.com/firebasejs/12.11.0/';
-const COLS = ['fields', 'visits', 'photos', 'members', 'growers', 'notes', 'requests', 'products', 'mixes', 'recs'];
+const COLS = ['fields', 'visits', 'photos', 'members', 'growers', 'notes', 'requests', 'products', 'mixes', 'recs', 'cropnotes', 'activities'];
 const plain = o => JSON.parse(JSON.stringify(o)); // Firestore rejects undefined values
 
 export async function createStore(cfg) {
@@ -11,7 +11,7 @@ export async function createStore(cfg) {
 /* ---------------- this device only ---------------- */
 async function local() {
   const db = await new Promise((ok, no) => {
-    const r = indexedDB.open('fieldscout', 6);
+    const r = indexedDB.open('fieldscout', 7);
     r.onupgradeneeded = () => COLS.forEach(s => { if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' }); });
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
