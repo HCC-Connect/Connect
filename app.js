@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-22d'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-22e'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -973,7 +973,8 @@ function driftEdges(f, nb, items) {
 // Neighbors for a field this season: from its latest scouting visit that has them.
 function nbForField(f, yr) { const v = fieldVisits(f.id, yr).find(x => nbList(x).some(n => n.crop)); return v ? nbList(v).filter(x => x.crop) : []; }
 const DRIFT_NOTE = 'Neighboring crops and drift ratings are a guide only. They are based on what Hoversten Crop Consulting recorded and may be incomplete or out of date. The applicator is responsible for confirming neighboring crops, wind and conditions at application, following all label drift and buffer requirements, and preventing off-target movement.';
-const driftKey = () => `<p class="small" style="margin:6px 0 0"><span style="color:${DCOL.red}">■</span> Sensitive · <span style="color:${DCOL.yellow}">■</span> Caution, may be sensitive · <span style="color:${DCOL.green}">■</span> Not sensitive. Sides with no color have no rating.</p>`;
+const driftLegend = () => `<div class="dlegend"><b>Field edge colors: drift risk</b><span><i style="background:${DCOL.red}"></i>Sensitive to drift</span><span><i style="background:${DCOL.yellow}"></i>Caution: may be sensitive</span><span><i style="background:${DCOL.green}"></i>Not sensitive</span><span class="muted">No color: not rated</span></div>`;
+const driftKey = () => `<p class="small" style="margin:6px 0 0">Field edges and neighbor labels on the map are colored by drift risk from this tank mix: <span style="color:${DCOL.red}">■</span> sensitive · <span style="color:${DCOL.yellow}">■</span> caution, may be sensitive · <span style="color:${DCOL.green}">■</span> not sensitive. Edges with no color have no rating.</p>`;
 // Table of neighbors with their drift rating for a mix.
 function driftTable(nb, items, notes) {
   const l = nbSorted(nb.filter(x => x.crop)); if (!l.length) return '';
@@ -999,7 +1000,7 @@ function driftMap(fl, yr, items) {
   const labels = nbs.flatMap(([, nb]) => nb.map(x => { const d = driftFor(items, x.crop); return { lat: x.lat, lng: x.lng, text: x.crop, color: d ? DCOL[d.lvl] : '' }; }));
   const lines = nbs.flatMap(([f, nb]) => driftEdges(f, nb, items));
   if (!polys.length && !labels.length) return '';
-  return Geo.svg(polys, [], [], labels, { imagery: true, lines })?.html || '';
+  return Geo.svg(polys, [], [], labels, { imagery: true, lines, legend: true })?.html || '';
 }
 
 /* ---------- field conditions: soil, crop and cover crop ---------- */
@@ -1043,7 +1044,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   // The field map: boundary, trouble spots and the crops around it. Comments on neighbors stay internal (staff, in the app).
   const nb = nbList(v), staffLive = liveMap && staff(), nbShow = nbSorted(nb.filter(x => x.crop || (staffLive && x.note))), nbNotes = staffLive && nb.some(x => x.note);
   const its = v.mix?.items?.length ? v.mix.items : null, polys = geomOf(f), labels = nb.filter(x => x.lat != null && x.crop).map(x => { const d = its ? driftFor(its, x.crop) : null; return { lat: x.lat, lng: x.lng, text: x.crop, color: d ? DCOL[d.lvl] : '' }; });
-  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels, { imagery: true, lines: its ? driftEdges(f, nb, its) : [] })?.html || '' : '';
+  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels, { imagery: true, lines: its ? driftEdges(f, nb, its) : [], legend: true })?.html || '' : '';
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
   <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}${traitTag(f, yearOf(v.date))}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
@@ -1052,7 +1053,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   ${condRows(v).length ? `<h3 style="font-size:22px;margin:10px 0 6px">Field conditions</h3><table><tbody>${condRows(v).map(([t, l]) => `<tr><th style="width:120px">${t}</th><td>${esc(l)}</td></tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
-  ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
+  ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div>${its && driftEdges(f, nb, its).length ? `<div class="no-print">${driftLegend()}</div>` : ''}<div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
   ${pins.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Trouble spots</h3><table><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
   ${nbShow.length ? `<div class="${labels.length && !its ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
   ${its ? driftTable(nbShow, its, nbNotes) : `<table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>`}${its ? driftKey() : ''}</div>` : ''}
