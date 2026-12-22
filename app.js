@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-17m'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-22a'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -996,7 +996,7 @@ function reportText(v) {
   L2.push(obs.length ? 'Observations:' : 'No significant issues found.');
   obs.forEach(o => L2.push(`• ${o.issue || o.cat} — ${o.sev}${o.meas ? ', ' + o.meas : ''}${o.thr ? ' (at threshold)' : ''}${o.note ? ' — ' + o.note : ''}`));
   if (condRows(v).length) { L2.push('', 'Field conditions:'); condRows(v).forEach(([t, l]) => L2.push(`• ${t}: ${l}`)); }
-  if (v.mix?.items?.length) { L2.push('', `Tank mix: ${v.mix.name}${v.mix.carrier ? ` in ${v.mix.carrier} gal/ac` : ''}`); v.mix.items.forEach(i => L2.push(`• ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
+  if (v.mix?.items?.length) { L2.push('', `Tank mix: ${v.mix.name}${v.mix.carrier ? ` in ${v.mix.carrier} gal/ac` : ''}`); applesSort(v.mix.items).forEach((i, k) => L2.push(`${k + 1}. ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
   if ((v.pins || []).length) { L2.push('', 'Trouble spots:'); v.pins.forEach(p => L2.push(`${p.n}. ${p.label || 'Spot'} — ${gmap(p.lat, p.lng)}`)); }
   const sc = nbSorted(nbList(v).filter(x => x.crop)).map(x => `${x.dir}: ${x.crop}`); if (sc.length) L2.push('', 'Surrounding fields: ' + sc.join(' · '));
   L2.push('', 'Recommendation:', v.rec || 'Continue regular scouting.');
@@ -1227,7 +1227,7 @@ function mixForm() {
   <label style="margin-top:12px">Use for${(m.scope || []).length ? '' : ' · every grower and farm'}</label>
   <p class="small muted" style="margin:0 0 4px">Leave everything unticked to offer this mix everywhere. Tick a grower for all their farms, or just certain farms. On those farms it's listed first.</p>
   <div class="fpick">${growerList().map(g => `<label class="chk"><input type="checkbox" class="x-scope" value="${esc(g.id)}|" ${(m.scope || []).includes(g.id + '|') ? 'checked' : ''}> <b>${esc(g.name)}</b> <span class="small muted">all farms</span></label>${(g.farms || []).map(fm => `<label class="chk" style="padding-left:22px"><input type="checkbox" class="x-scope" value="${esc(g.id)}|${esc(fm)}" ${(m.scope || []).includes(g.id + '|' + fm) ? 'checked' : ''}> ${esc(fm)}</label>`).join('')}`).join('') || '<p class="small muted">Add growers first to keep a mix to certain farms.</p>'}</div>
-  <h3 style="font-size:20px;margin:14px 0 6px">Products, in mixing order</h3>
+  <h3 style="font-size:20px;margin:14px 0 6px">Products</h3><p class="small muted" style="margin:0 0 4px">Enter them in any order: they're put in A.P.P.L.E.S. mixing order by formulation when you save, and on every rec sheet. Fill in each product's formulation (e.g. WG, SC, EC, SL) so it lands in the right spot.</p>
   ${m.items.map((it, i) => { const pr = products.get(it.productId), w = [...new Set(((m.crops || []).length ? m.crops : ['']).map(c => rangeWarn(pr, it.rate, c)).filter(Boolean))].join(' · '); return `<div class="mixrow" data-i="${i}">
     <select class="x-prod" data-i="${i}" aria-label="Product ${i + 1}"><option value="">Pick a product…</option>${pl.map(p => `<option value="${esc(p.id)}" ${p.id === it.productId ? 'selected' : ''}>${esc(p.name)}${p.type ? ' · ' + esc(p.type) : ''}</option>`).join('')}</select>
     <input class="x-rate" inputmode="decimal" value="${esc(it.rate || '')}" placeholder="Rate" aria-label="Rate">
@@ -1246,11 +1246,29 @@ function readMix() {
 }
 function saveMix() {
   readMix(); const m = { ...xdraft }; delete m._for;
-  m.items = m.items.filter(i => i.productId);
+  m.items = applesSort(m.items.filter(i => i.productId));  // saved in A.P.P.L.E.S. mixing order
   if (!m.name) { toast('Name the tank mix'); return; } if (!m.items.length) { toast('Add at least one product'); return; }
   m.updated = new Date().toISOString(); put('mixes', m); xdraft = null; toast('Tank mix saved'); ptab = 'mixes'; go({ name: 'products' });
 }
-const mixWording = m => m.recText || `Apply ${m.name}: ${m.items.map(i => `${i.name} at ${i.rate} ${i.unit}/ac`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
+/* ---------- Mixing order (A.P.P.L.E.S.), from each product's formulation ---------- */
+// Step, label. AMS / water conditioners go in first; adjuvants and surfactants near the end; fertilizer last.
+const APPLES = [[0, 'Water conditioner (AMS)'], [1, 'Water-soluble packets (PVA)'], [2, 'Soluble powders (SG, SP)'], [3, 'Dry: WG, DF, WP'], [4, 'Liquid flowables / suspensions (SC, F, ME)'], [5, 'Emulsifiables (EC, EW, OD)'], [6, 'Solutions (SL)'], [7, 'Adjuvants / surfactants / oils'], [8, 'Fertilizer / micronutrients']];
+function mixStep(i) {
+  const p = products.get(i.productId) || {}, f = ` ${(i.form || p.form || '').toUpperCase()} `, n = `${i.name || p.name || ''}`.toUpperCase(), t = (i.type || p.type || '').toLowerCase();
+  if (/\bAMS\b|AMMONIUM SULFATE|WATER CONDITION/.test(n) && !/SURFACTANT|NIS\b|COMPLETE/.test(n)) return 0;
+  if (t === 'fertilizer') return 8;
+  if (/\b(WSP|WSB)\b|SOLUBLE PACKET|WATER.SOLUBLE BAG|PVA/.test(f)) return 1;
+  if (/\b(SG|SP)\b|SOLUBLE (POWDER|GRANULE)/.test(f)) return 2;
+  if (/\b(WG|WDG|DF|WDF|XP|WP|G|DG)\b|WETTABLE|DISPERSIBLE GRAN|DRY FLOWABLE|GRANULAR|POWDER/.test(f)) return 3;
+  if (/\b(SC|F|FL|ASC|ME|CS|SE|SUSP)\b|FLOWABLE|SUSPENSION|MICROENCAP/.test(f)) return 4;
+  if (/\b(EC|EW|OD|E)\b|EMULSIF|OIL DISPERSION/.test(f)) return 5;
+  if (/\b(SL|S|L|LC|SOLUTION)\b|SOLUBLE (CONCENTRATE|LIQUID)|SOLUTION/.test(f)) return 6;
+  if (t === 'adjuvant') return 7;
+  return 6.5;  // formulation not filled in: after the herbicides it's most likely to be, before adjuvants
+}
+const applesSort = items => items.map((x, k) => [x, k]).sort((a, b) => mixStep(a[0]) - mixStep(b[0]) || a[1] - b[1]).map(([x]) => x);
+const stepLabel = i => { const s = mixStep(i); return s === 6.5 ? 'Formulation not set' : APPLES.find(a => a[0] === s)[1]; };
+const mixWording = m => m.recText || `Apply ${m.name}: ${applesSort(m.items).map(i => `${i.name} at ${i.rate} ${i.unit}/ac`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
 // A mix can be kept to certain growers or farms (scope: "growerId|farm", farm blank = the whole operation). Empty scope = every farm.
 const mixFits = (m, f) => !(m.scope || []).length || (f && (m.scope.includes(`${f.growerId}|`) || m.scope.includes(`${f.growerId}|${f.farm || ''}`)));
 const scopeLabel = m => (m.scope || []).map(k => { const [gid, fm] = k.split('|'); const g = growerRecs.get(gid)?.name || 'Unknown grower'; return fm ? `${g} · ${fm}` : `${g} (all farms)`; }).join(', ');
@@ -1264,8 +1282,8 @@ function mixOptions(crop, f) {
 function useMix(id, target, crop) {
   const d = target || draft;
   const m = mixes.get(id); if (!m) return;
-  const items = (m.items || []).map(i => { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: rateFor(p, crop).phi || '', rup: !!p.rup }; });
-  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', crop: crop || '', items };
+  const items = (m.items || []).map(i => { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: rateFor(p, crop).phi || '', rup: !!p.rup }; });
+  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', crop: crop || '', items: applesSort(items) };
   const w = mixWording(d.mix), cur = (document.getElementById('v_rec')?.value || d.rec || '').trim();
   d.rec = !cur || (old && cur === mixWording(old)) ? w : cur + '\n\n' + w;
   toast(`${m.name} added to the recommendation`);
@@ -1274,13 +1292,14 @@ const mixTotals = (it, acres) => { const r = num(it.rate), a = num(acres); if (r
 function visitMixTable(d, f) {
   const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0));
   return `<div class="mixbox"><div class="row" style="justify-content:space-between"><b>Tank mix: ${esc(m.name)}</b><button type="button" class="btn sm warn" data-act="vMixClear">Remove mix</button></div>
-  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate, m.crop); return `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate, m.crop); return `<tr><td><b>${k + 1}. ${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}<div class="small muted">${esc(stepLabel(i))}</div>${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
   <p class="small muted" style="margin:6px 0 0">${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates here can be changed for this visit only.</p></div>`;
 }
 function reportMixTable(v, f) {
   const m = v.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), phis = m.items.filter(i => i.phi).map(i => `${i.name}: ${i.phi}`);
   return `<h3 style="font-size:20px;margin:14px 0 6px">Tank mix: ${esc(m.name)}</h3>
-  <div class="scroll"><table><thead><tr><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${m.items.map(i => `<tr><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}</td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+  <p class="small" style="margin:0 0 6px">Mixing order (A.P.P.L.E.S.): fill the tank ½–¾ with water and start agitation, then add in the order below, letting each go into solution before the next. Follow any label directions that differ.</p>
+  <div class="scroll"><table><thead><tr><th>#</th><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${applesSort(m.items).map((i, k) => `<tr><td><b>${k + 1}</b></td><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}<div class="small muted">${esc(stepLabel(i))}</div></td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
   <p class="small" style="margin:6px 0 0">${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `<b>REI: ${rei} hours</b> (longest in the mix). ` : ''}${phis.length ? `PHI — ${esc(phis.join('; '))}. ` : ''}Always read and follow the label.</p>`;
 }
 
@@ -1374,7 +1393,7 @@ function recView() {
 function recText(r) {
   const fl = recFields(r), L2 = [`Recommendation — ${recTitle(r)}`, `${r.grower || ''} · ${fmt(r.date)}${r.applyBy ? ' · apply by ' + fmt(r.applyBy) : ''}`, `Fields: ${fl.map(f => `${f.name}${f.acres ? ' (' + f.acres + ' ac)' : ''}`).join(', ')}`, ''];
   if (r.rec) L2.push(r.rec);
-  if (r.mix?.items?.length) { L2.push('', `Tank mix: ${r.mix.name}${r.mix.carrier ? ` in ${r.mix.carrier} gal/ac` : ''}`); r.mix.items.forEach(i => L2.push(`• ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
+  if (r.mix?.items?.length) { L2.push('', `Tank mix: ${r.mix.name}${r.mix.carrier ? ` in ${r.mix.carrier} gal/ac` : ''}`); applesSort(r.mix.items).forEach((i, k) => L2.push(`${k + 1}. ${i.name} — ${i.rate} ${i.unit}/ac${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
   return L2.join('\n');
 }
 function recsView() {
