@@ -81,6 +81,9 @@ label{display:block;font-size:14px;font-weight:600;color:var(--mute);margin-bott
 .obs .chk{display:flex;align-items:center;gap:6px;min-height:44px;font-size:14px;white-space:nowrap}
 .obs .note{grid-column:1/-1}
 @media(max-width:760px){.obs{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.obs .issue{grid-column:1/-1}}
+.userow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) 90px 80px 80px auto;gap:8px;align-items:center;padding:8px 0;border-top:1px dashed var(--line)}
+.userow .usemore{grid-column:1/-1}.userow .ulab{margin:0;color:inherit;font-weight:400}.userow .ulab span{display:block;font-size:12px;color:var(--mute);margin-bottom:2px}.userow{align-items:end}.userow summary{cursor:pointer;color:var(--green);font-weight:600}.userow summary .muted{font-weight:400}
+@media(max-width:700px){.userow{grid-template-columns:1fr 1fr 1fr auto}.userow .u-crop{grid-row:1;grid-column:1/4}.userow .btn.warn{grid-row:1;grid-column:4}.userow .u-use{grid-column:1/-1}}
 .mixrow{display:grid;grid-template-columns:minmax(0,2fr) 100px 90px auto auto;gap:8px;align-items:center;padding:6px 0;border-top:1px dashed var(--line)}
 @media(max-width:700px){.mixrow{grid-template-columns:minmax(0,1fr) 80px 80px auto}.mixrow>.muted{display:none}}
 .fpick{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 14px;margin-top:4px}.fpick .chk{display:flex;gap:8px;align-items:center;min-height:40px;margin:0;color:inherit;font-weight:500}
@@ -201,7 +204,7 @@ select.season{width:auto;min-width:0}
 <main id="app"><p class="muted">Loading HoverView…</p></main>
 <div class="toast" id="toast" role="status"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script src="geo.js?v=2026-12-22b"></script>
-<script type="module" src="app.js?v=2026-12-22b"></script>
+<script src="geo.js?v=2026-12-22c"></script>
+<script type="module" src="app.js?v=2026-12-22c"></script>
 </body>
 </html>

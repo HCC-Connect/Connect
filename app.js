@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-22b'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-22c'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -464,6 +464,7 @@ function field() {
     ${polys.length || c ? '<div id="fmap" class="lmap"></div>' : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
   </div>
   ${S ? fieldJournal(f) : ''}
+  ${fieldUseSec(f)}
   ${S ? fieldRotation(f) : ''}
   ${S ? fieldHistory(f) : ''}
   <h2 style="font-size:26px;margin:20px 0 10px">${S ? `${season} season · ${vs.length} visit${vs.length === 1 ? '' : 's'}` : `${season} reports`}</h2>
@@ -509,7 +510,7 @@ function saveHist(again) {
   const f = fields.get(view.fid); if (!f) return; const v = k => document.getElementById('h_' + k)?.value.trim() || '';
   const year = v('year'); if (!/^\d{4}$/.test(year)) { toast('Enter a 4-digit year'); return; }
   const h = { id: view.hid || uid(), year, type: v('type'), date: v('date'), details: v('details') };
-  if (h.type === 'Crop & yield') Object.assign(h, { crop: v('crop'), variety: v('variety'), yield: v('yield') }); else { h.amount = v('amount'); if (h.type === 'Spray') h.productId = v('product'); }
+  if (h.type === 'Crop & yield') Object.assign(h, { crop: v('crop'), variety: v('variety'), yield: v('yield') }); else { h.amount = v('amount'); if (h.type === 'Spray') { h.productId = v('product'); h.pname = products.get(h.productId)?.name || ''; } }
   const o = { ...f, history: [...(f.history || []).filter(x => x.id !== h.id), h] };
   if (h.type === 'Crop & yield' && !(o.years || {})[year]?.crop) o.years = { ...(o.years || {}), [year]: { ...((o.years || {})[year] || {}), crop: h.crop, variety: h.variety } };
   put('fields', o); toast('History saved');
@@ -691,7 +692,7 @@ function visitForm() {
     ${!isBoss() ? '<p class="small muted" style="margin:0">Recommendations for the grower are added by Hoversten Crop Consulting when they review this report.</p>' : ''}
     ${isBoss() ? `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>` : ''}
     ${!isBoss() ? '' : mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : isBoss() ? '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>' : ''}
-    ${isBoss() && d.mix ? visitMixTable(d, f) : ''}
+    ${isBoss() && d.mix ? visitMixTable(d, f, { fl: f?.id ? [f] : [], date: d.date || today(), skipOf: () => 'visit:' + d.id }) : ''}
     ${isBoss() ? `<label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>` : ''}
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
   ${!isBoss() ? '' : (() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
@@ -727,7 +728,7 @@ function readVisit() {
   readNb();
   // Changing a rate here also updates the recommendation wording, unless it was rewritten by hand.
   const before = draft.mix ? mixWording(draft.mix) : null;
-  document.querySelectorAll('.vm-rate').forEach(r => { const it = draft.mix?.items[+r.dataset.i]; if (it) it.rate = r.value.trim(); });
+  readMixBox(draft);
   if (before && (draft.rec || '').trim() === before) draft.rec = mixWording(draft.mix);
 }
 let vmap = null, pinLayer = null;
@@ -1107,7 +1108,7 @@ function productsView() {
   return `<div class="title"><h2>Products</h2>${boss ? '<button class="btn go" data-act="newProduct">+ New product</button>' : ''}</div>${tabs}
   <div class="list">${l.map(p => `<button class="item" data-act="${boss ? 'editProduct' : 'pTab'}" data-id="${boss ? esc(p.id) : 'products'}"><div><h3>${esc(p.name)}${p.rup ? ' <span class="pill p-treat">RUP</span>' : ''}</h3>
     <div class="small muted">${esc([p.type, p.group ? 'Group ' + p.group : '', p.ai, p.epa ? 'EPA Reg. No. ' + p.epa : ''].filter(Boolean).join(' · '))}</div>
-    <div class="small">${[...Object.entries(p.cropRates || {}).map(([k, r]) => `${esc(cropLabel(k))} ${esc(r.rateMin || r.rate || '?')}${r.rateMax && r.rateMax !== r.rateMin ? '–' + esc(r.rateMax) : ''}`), p.rate || p.rateMin || p.rateMax ? `${Object.keys(p.cropRates || {}).length ? 'other ' : ''}${esc(p.rateMin || p.rate || '?')}${p.rateMax && p.rateMax !== p.rateMin ? '–' + esc(p.rateMax) : ''}` : ''].filter(Boolean).join(' · ')}${p.unit ? ' ' + esc(p.unit) + '/ac' : ''}${p.rei ? ` · REI ${esc(p.rei)} h` : ''}</div></div>
+    <div class="small">${esc(usesLine(p))}${p.unit && usesOf(p).length ? ' ' + esc(p.unit) + '/ac' : ''}${p.rei ? ` · REI ${esc(p.rei)} h` : ''}</div></div>
     ${p.epa ? `<a class="btn sm" href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA label ↗</a>` : ''}</button>`).join('')
     || `<div class="empty"><h2>No products${q ? ' match' : ' yet'}</h2><p class="muted">${boss ? 'Add the herbicides, insecticides, fungicides and adjuvants you recommend, with EPA numbers, rates and REI.' : 'Hoversten Crop Consulting sets these up.'}</p></div>`}</div>
   <p class="small muted">Label lookups: ${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')} · <a href="https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:1" target="_blank" rel="noopener">EPA label search ↗</a>. Always check the current label before recommending.</p>`;
@@ -1134,12 +1135,17 @@ function productForm() {
     ${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}
     ${inp('labelUrl', 'Label link (PDF)', 'placeholder="https://…"', 'url')}${inp('sdsUrl', 'SDS link', 'placeholder="https://…"', 'url')}
   </div>
-  <h3 style="font-size:20px;margin:16px 0 4px">Rates by crop</h3>
-  <p class="small muted" style="margin:0 0 6px">Fill in a row for each crop on the label. Leave a crop blank if it isn't labeled. "Any other crop" is used where a crop has no row of its own. Rates are per acre, in the unit above.</p>
-  <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Usual rate</th><th>Label lowest</th><th>Label highest</th><th>PHI</th></tr></thead><tbody>
-  ${[...Object.keys(CROPS).filter(k => k !== 'other'), ''].map(k => { const c = k ? p.cropRates?.[k] || {} : { rate: p.rate, rateMin: p.rateMin, rateMax: p.rateMax, phi: p.phi }; const cell = (f, ph, im = 'decimal') => `<td><input class="pr-${f}" data-crop="${k}" value="${esc(c[f] ?? '')}" ${im ? `inputmode="${im}"` : ''} placeholder="${ph}" aria-label="${esc(k ? cropLabel(k) : 'Any other crop')} ${f}"></td>`;
-    return `<tr><td><b>${k ? esc(cropLabel(k)) : 'Any other crop'}</b></td>${cell('rate', '')}${cell('rateMin', '')}${cell('rateMax', '')}${cell('phi', 'e.g. 60 days', '')}</tr>`; }).join('')}
-  </tbody></table></div>
+  <h3 style="font-size:20px;margin:16px 0 4px">Label uses and rates</h3>
+  <p class="small muted" style="margin:0 0 6px">One row per use on the label. Add a second row for the same crop when the label differs by use, e.g. corn · grain and corn · silage, soybean · conventional and soybean · Roundup Ready, or corn · sweet corn. "Any other crop" covers crops without a row. Rates are per acre, in the unit above. Tap <b>More</b> for season max, PHI, retreat interval and timing; leave anything blank that doesn't apply.</p>
+  <div id="useList">${(usesOf(p).length ? usesOf(p) : [{}]).map(useRow).join('')}</div>
+  <datalist id="useNames">${USE_NAMES.map(n => `<option value="${n}">`).join('')}</datalist>
+  <button type="button" class="btn sm" data-act="useAdd" style="margin-top:6px">+ Add a use</button>
+  <h3 style="font-size:20px;margin:16px 0 4px">Water and nozzles</h3>
+  <p class="small muted" style="margin:0 0 6px">Shown as suggestions in tank mixes and recommendations, where you can change them.</p>
+  <div class="grid">
+    ${inp('water', 'Suggested water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 15"')}${inp('waterMin', 'Label minimum water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 10 by ground"')}
+    <div style="grid-column:1/-1"><label for="p_nozzle">Nozzle / droplet size</label><input id="p_nozzle" value="${esc(p.nozzle || '')}" placeholder="e.g. Medium to coarse droplets; flat-fan or air-induction, 40–60 psi"></div>
+  </div>
   <h3 style="font-size:20px;margin:16px 0 4px">Suggested adjuvants</h3>
   <p class="small muted" style="margin:0 0 6px">Adjuvants the label calls for or you like with this product. They show as quick-add buttons in tank mixes and recommendations; nothing is added on its own.</p>
   ${[0, 1, 2].map(n => { const a = p.adjuvants?.[n] || {}, al = productList().filter(x => x.id !== p.id).sort((x, y) => (y.type === 'Adjuvant') - (x.type === 'Adjuvant')); return `<div class="mixrow adjrow"><select class="ad-prod" aria-label="Adjuvant ${n + 1}"><option value="">${al.length ? 'Pick an adjuvant…' : 'Add adjuvants to your library first'}</option>${al.map(x => `<option value="${esc(x.id)}" ${x.id === a.productId ? 'selected' : ''}>${esc(x.name)}${x.type ? ' · ' + esc(x.type) : ''}</option>`).join('')}</select><input class="ad-rate" inputmode="decimal" value="${esc(a.rate || '')}" placeholder="Rate" aria-label="Rate"><select class="ad-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (a.unit || '% v/v') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span><input class="ad-note" value="${esc(a.note || '')}" placeholder="Note, e.g. required by label" aria-label="Note"></div>`; }).join('')}
@@ -1174,11 +1180,11 @@ async function epaFill(regIn) {
     const pdfs = all.filter(o => ekS(o, 'PDFFILE')).map(o => ({ f: ekS(o, 'PDFFILE'), d: ekS(o, 'PDFFILE_ACCEPTED_DATE') })).sort((a, b) => b.d.localeCompare(a.d));
     const types = all.map(o => ekS(o, 'TYPE')).filter(Boolean).join(' '), sites = all.map(o => ekS(o, 'SITE')).filter(Boolean).join(' | ');
     const type = /herbicide/i.test(types) ? 'Herbicide' : /insecticide/i.test(types) ? 'Insecticide' : /fungicide/i.test(types) ? 'Fungicide' : '';
-    const crops = [['corn', /corn/i], ['soybean', /soybean/i], ['wheat', /wheat/i], ['sugarbeet', /sugar ?beet/i], ['sunflower', /sunflower/i], ['drybean', /dry bean|beans?, dry|navy|pinto|kidney bean/i], ['canola', /canola|rapeseed/i]].filter(([, r]) => r.test(sites)).map(([k]) => cropLabel(k).toLowerCase());
+    const cropHits = [['corn', /corn/i], ['soybean', /soybean/i], ['wheat', /wheat/i], ['sugarbeet', /sugar ?beet/i], ['sunflower', /sunflower/i], ['drybean', /dry bean|beans?, dry|navy|pinto|kidney bean/i], ['canola', /canola|rapeseed/i]].filter(([, r]) => r.test(sites)).map(([k]) => k), crops = cropHits.map(k => cropLabel(k).toLowerCase());
     const sig = first('SIGNAL_WORD'), rup = /^y/i.test(first('RUP_YN')), status = first('PRODUCT_STATUS');
     const pdf = pdfs[0]?.f ? (/^https?:/.test(pdfs[0].f) ? pdfs[0].f : 'https://www3.epa.gov/pesticides/chem_search/ppls/' + pdfs[0].f.toLowerCase()) : '';
     epaSet('p_epa', reg); epaSet('p_name', name.replace(/\b\w+/g, w => w.length > 3 ? w[0] + w.slice(1).toLowerCase() : w)); epaSet('p_maker', coName); epaSet('p_ai', ais.join(', ')); epaSet('p_form', first('FORMULATION'));
-    epaSet('p_type', type); epaSet('p_signal', sig ? sig[0].toUpperCase() + sig.slice(1).toLowerCase() : ''); if (rup) epaSet('p_rup', true); epaSet('p_crops', crops.join(', ')); epaSet('p_labelUrl', pdf);
+    epaSet('p_type', type); epaSet('p_signal', sig ? sig[0].toUpperCase() + sig.slice(1).toLowerCase() : ''); if (rup) epaSet('p_rup', true); epaSet('p_crops', crops.join(', ')); epaSet('p_labelUrl', pdf); const ul = document.getElementById('useList'); if (ul && !readUses().length && cropHits.length) ul.innerHTML = cropHits.map(k => useRow({ crop: k })).join('');
     st.innerHTML = `<b>Filled from EPA:</b> ${esc(name)}${status ? ' · ' + esc(status) : ''}${/cancel/i.test(status) ? ' <b style="color:var(--red)">— this registration is cancelled</b>' : ''}. Check it against the label, then add the rates, REI and PHI from the label${pdf ? ` (<a href="${pdf}" target="_blank" rel="noopener">open the label ↗</a>)` : ''}.`;
   } catch (e) {
     st.innerHTML = `Couldn't get ${esc(reg)} from EPA's product lookup (${esc(e.message || 'no answer')}). <a href="${eaLink(reg)}" target="_blank" rel="noopener">Open EPA's page for it ↗</a> and copy the details in.`;
@@ -1199,29 +1205,113 @@ async function epaSearch() {
 function saveProduct() {
   const v = k => document.getElementById('p_' + k)?.value.trim() || '';
   const o = { ...(view.id ? products.get(view.id) : { id: uid(), created: today() }), updated: new Date().toISOString(), rup: document.getElementById('p_rup').checked };
-  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes'].forEach(k => o[k] = v(k));
+  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes', 'water', 'waterMin', 'nozzle'].forEach(k => o[k] = v(k));
   o.adjuvants = [...document.querySelectorAll('.adjrow')].map(r => ({ productId: r.querySelector('.ad-prod').value, rate: r.querySelector('.ad-rate').value.trim(), unit: r.querySelector('.ad-unit').value, note: r.querySelector('.ad-note').value.trim() })).filter(a => a.productId);
-  // Rates by crop; the "any other crop" row is the product's general rates.
-  const cell = (f, k) => document.querySelector(`.pr-${f}[data-crop="${k}"]`)?.value.trim() || '';
-  ['rate', 'rateMin', 'rateMax', 'phi'].forEach(f => o[f] = cell(f, ''));
-  o.cropRates = Object.fromEntries(Object.keys(CROPS).filter(k => k !== 'other').map(k => [k, Object.fromEntries(['rate', 'rateMin', 'rateMax', 'phi'].map(f => [f, cell(f, k)]).filter(([, x]) => x))]).filter(([, r]) => Object.keys(r).length));
+  // Label uses (crop + use, rates, limits). The first row per crop and the "any other crop" row are also kept in the older layout.
+  o.uses = readUses();
+  ['rate', 'rateMin', 'rateMax', 'phi'].forEach(f => o[f] = o.uses.find(u => !u.crop)?.[f] || '');
+  o.cropRates = {}; o.uses.forEach(u => { if (u.crop && !o.cropRates[u.crop]) o.cropRates[u.crop] = Object.fromEntries(['rate', 'rateMin', 'rateMax', 'phi'].map(f => [f, u[f] || '']).filter(([, x]) => x)); });
   o.rotation = Object.fromEntries(Object.keys(CROPS).filter(k => k !== 'other').map(k => [k, { months: document.querySelector(`.rot-m[data-crop="${k}"]`)?.value.trim() || '', note: document.querySelector(`.rot-n[data-crop="${k}"]`)?.value.trim() || '' }]).filter(([, r]) => r.months || r.note));
   if (v('rotOther')) o.rotation.other = v('rotOther');
   if (!o.crops && Object.keys(o.cropRates).length) o.crops = Object.keys(o.cropRates).map(cropLabel).join(', ').toLowerCase();
+  const bad = o.uses.find(u => [u.rate, u.rateMin, u.rateMax, u.maxSeason].some(x => x && num(x) == null)); if (bad) { toast(`Check the numbers for ${useLabel(bad)}`); return; }
   if (!o.name) { toast('Add the product name'); return; }
   put('products', o); toast('Product saved'); ptab = 'products'; go({ name: 'products' });
 }
 // Tank mixes
 let xdraft = null;
 const mixREI = m => Math.max(0, ...(m.items || []).map(i => num(products.get(i.productId)?.rei ?? i.rei) || 0)) || 0;
-// A product's rates for one crop: the crop's own row, filled in from the product's general rates where blank.
-function rateFor(pr, crop) {
-  const c = (crop && pr?.cropRates?.[crop]) || {}, pick = k => (c[k] ?? '') !== '' ? c[k] : pr?.[k] ?? '';
-  return { rate: pick('rate'), rateMin: pick('rateMin'), rateMax: pick('rateMax'), phi: pick('phi'), own: !!(crop && pr?.cropRates?.[crop]) };
+/* ---------- Label uses: a crop plus a use (Roundup Ready, silage, sweet corn…), each with its own rates and limits ---------- */
+const USE_NAMES = ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist', 'Xtend', 'Clearfield', 'Grain', 'Silage', 'Sweet corn', 'Popcorn', 'Seed production', 'Burndown', 'Preharvest', 'Fallow'];
+const USE_MORE = [['maxSeason', 'Max per season (rate unit/ac)', 'decimal', 'e.g. 64'], ['maxApps', 'Max applications per season', 'numeric', 'e.g. 2'], ['phi', 'PHI (pre-harvest interval)', '', 'e.g. 60 days'], ['retreat', 'Minimum retreat interval (days)', 'numeric', 'e.g. 14'], ['timing', 'Application timing (crop stages)', '', 'e.g. VE to V5 or 30 in, whichever first'], ['note', 'Note', '', 'e.g. not for seed corn']];
+// A product's uses; older products (rates by crop) are read the same way.
+function usesOf(p) {
+  if (!p) return []; if (Array.isArray(p.uses)) return p.uses;
+  const out = Object.entries(p.cropRates || {}).map(([crop, r]) => ({ id: 'c-' + crop, crop, use: '', ...r }));
+  if (p.rate || p.rateMin || p.rateMax || p.phi) out.push({ id: 'c-', crop: '', use: '', rate: p.rate || '', rateMin: p.rateMin || '', rateMax: p.rateMax || '', phi: p.phi || '' });
+  return out;
 }
-function rangeWarn(pr, rate, crop) {
-  if (!pr) return ''; const r = num(rate), R = rateFor(pr, crop), lo = num(R.rateMin), hi = num(R.rateMax), on = crop && R.own ? ` for ${cropLabel(crop).toLowerCase()}` : '';
+const useLabel = u => u ? [u.crop ? cropLabel(u.crop) : 'Any other crop', u.use].filter(Boolean).join(' · ') : '';
+// The uses that apply to a crop: its own rows, else the "any other crop" row.
+function usesFor(p, crop) { const l = usesOf(p), own = l.filter(u => crop && u.crop === crop); return own.length ? own : l.filter(u => !u.crop); }
+function useOf(p, crop, useId) { const l = usesFor(p, crop); return l.find(u => useId && u.id === useId) || l[0] || null; }
+const LIMITS = ['phi', 'maxSeason', 'maxApps', 'retreat', 'timing'];
+// A product's rates and limits for one crop and use, filled in from the "any other crop" row where blank.
+function rateFor(pr, crop, useId) {
+  const u = useOf(pr, crop, useId) || {}, gen = usesOf(pr).find(x => !x.crop) || {}, pick = k => (u[k] ?? '') !== '' ? u[k] : gen[k] ?? '';
+  return { rate: pick('rate'), rateMin: pick('rateMin'), rateMax: pick('rateMax'), phi: pick('phi'), maxSeason: pick('maxSeason'), maxApps: pick('maxApps'), retreat: pick('retreat'), timing: u.timing || '', note: u.note || '', useId: u.id || '', use: u.use || '', useLabel: u.id ? useLabel(u) : '', own: !!(crop && u.crop === crop), n: usesFor(pr, crop).length };
+}
+function rangeWarn(pr, rate, crop, useId) {
+  if (!pr) return ''; const r = num(rate), R = rateFor(pr, crop, useId), lo = num(R.rateMin), hi = num(R.rateMax), on = R.own || R.use ? ` for ${R.useLabel}` : '';
   return r == null ? '' : hi != null && r > hi ? `Above the label's highest rate${on} (${R.rateMax} ${pr.unit})` : lo != null && r < lo ? `Below the label's lowest rate${on} (${R.rateMin} ${pr.unit})` : '';
+}
+// For tank mixes, which don't pick a use: fine if the rate fits any use for the crop.
+function rangeWarnAny(pr, rate, crop) { const l = usesFor(pr, crop); if (l.length < 2) return rangeWarn(pr, rate, crop); return l.some(u => !rangeWarn(pr, rate, crop, u.id)) ? '' : rangeWarn(pr, rate, crop, l[0].id); }
+const cropKeys = () => Object.keys(CROPS).filter(k => k !== 'other');
+function useRow(u = {}) {
+  const hint = [u.maxSeason ? `max ${u.maxSeason}/season` : '', u.maxApps ? `${u.maxApps} apps` : '', u.phi ? `PHI ${u.phi}` : '', u.retreat ? `retreat ${u.retreat} d` : '', u.timing ? u.timing : ''].filter(Boolean).join(' · ');
+  const box = (k, ph) => `<label class="ulab"><span>${ph}</span><input class="u-${k}" inputmode="decimal" value="${esc(u[k] ?? '')}"></label>`;
+  return `<div class="userow" data-id="${esc(u.id || uid())}">
+    <select class="u-crop" aria-label="Crop"><option value="">Any other crop</option>${cropKeys().map(k => `<option value="${k}" ${k === u.crop ? 'selected' : ''}>${esc(cropLabel(k))}</option>`).join('')}</select>
+    <input class="u-use" list="useNames" value="${esc(u.use || '')}" placeholder="Use (optional)" aria-label="Use, e.g. Roundup Ready or silage">
+    ${box('rate', 'Usual rate')}${box('rateMin', 'Label lowest')}${box('rateMax', 'Label highest')}
+    <button type="button" class="btn sm warn" data-act="useDel" aria-label="Remove this use">×</button>
+    <details class="usemore"><summary class="small">More${hint ? ` <span class="muted">· ${esc(hint)}</span>` : ''}</summary>
+      <div class="grid" style="margin-top:6px">${USE_MORE.map(([k, l, im, ph]) => `<div><label>${l}</label><input class="u-${k}" ${im ? `inputmode="${im}"` : ''} value="${esc(u[k] ?? '')}" placeholder="${ph}"></div>`).join('')}</div></details></div>`;
+}
+function readUses() {
+  return [...document.querySelectorAll('.userow')].map(r => { const g = c => r.querySelector('.u-' + c)?.value.trim() || ''; return { id: r.dataset.id, crop: g('crop'), use: g('use'), ...Object.fromEntries(['rate', 'rateMin', 'rateMax', ...USE_MORE.map(x => x[0])].map(k => [k, g(k)]).filter(([, x]) => x)) }; })
+    .filter(u => u.crop || u.use || ['rate', 'rateMin', 'rateMax', ...USE_MORE.map(x => x[0])].some(k => u[k]));
+}
+// Short summary for lists: "Corn · Grain 22–32 · Corn · Silage 22"
+const usesLine = p => usesOf(p).map(u => `${useLabel(u)} ${u.rateMin || u.rate || '?'}${u.rateMax && u.rateMax !== (u.rateMin || u.rate) ? '–' + u.rateMax : ''}`).join(' · ');
+
+/* ---------- What's been applied: season totals, retreat intervals ---------- */
+// An amount per acre in another unit of the same kind (fl oz ↔ gal, oz ↔ lb); null when they don't convert.
+function convAmt(rate, from, to) { const r = num(rate); if (r == null) return null; if (from === to || !from) return r; if (LIQ[from] && LIQ[to]) return r * LIQ[from] / LIQ[to]; if (DRY[from] && DRY[to]) return r * DRY[from] / DRY[to]; return null; }
+// Every product applied to a field: recommendations marked applied or partly applied, and Spray entries in the field history.
+function fieldSprays(f, skip = '') {
+  const out = [], add = (date, items, src, key) => { if (!date || key === skip) return; (items || []).forEach(i => { if (i.productId && i.type !== 'Adjuvant' && i.unit !== '% v/v') out.push({ ...i, date, src, key }); }); };
+  visits.forEach(v => { if (v.fieldId === f.id && v.mix?.items && ['applied', 'partly'].includes(v.applied?.status)) add(v.applied.date || v.date, v.mix.items, 'Scouting report ' + fmt(v.date), 'visit:' + v.id); });
+  recs.forEach(r => { const a = r.applied?.[f.id]; if ((r.fieldIds || []).includes(f.id) && r.mix?.items && ['applied', 'partly'].includes(a?.status)) add(a.date || r.date, r.mix.items, recTitle(r), `rec:${r.id}:${f.id}`); });
+  (f.history || []).forEach(h => { if (h.type !== 'Spray' || !h.productId) return; const m = String(h.amount || '').match(/([\d.]+)\s*(fl\.? ?oz|oz|pt|qt|gal|lb)\b/i); add(h.date || `${h.year}-07-01`, [{ productId: h.productId, name: h.pname || products.get(h.productId)?.name || 'Product', type: products.get(h.productId)?.type || '', rate: m?.[1] || '', unit: (m?.[2] || '').toLowerCase().replace(/fl\.? ?oz/, 'fl oz') }], 'Field history', 'hist:' + h.id); });
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+// Per product, this season on this field: applications, total per acre, and the label's limits.
+function seasonUse(f, year, skip) {
+  const by = new Map(), crop = cropOf(f, year);
+  fieldSprays(f, skip).filter(a => a.date.slice(0, 4) === String(year)).forEach(a => {
+    const p = products.get(a.productId), R = p ? rateFor(p, crop, a.useId) : a, unit = p?.unit || a.unit;
+    const e = by.get(a.productId) || { productId: a.productId, name: p?.name || a.name, unit, apps: [], total: 0, odd: false, max: num(R.maxSeason), maxApps: num(R.maxApps), retreat: num(R.retreat) };
+    if (!p && a.name && a.name !== 'Product') e.name = a.name; ['max', 'maxApps', 'retreat'].forEach((k, n) => { if (e[k] == null) e[k] = num(R[['maxSeason', 'maxApps', 'retreat'][n]]); });
+    const amt = convAmt(a.rate, a.unit, unit); if (amt == null) e.odd = true; else e.total += amt;
+    e.apps.push(a); by.set(a.productId, e);
+  });
+  return [...by.values()];
+}
+const daysApart = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+// Checks one product in a recommendation against what's already gone on each field this season.
+function limitNotes(it, fl, date, skipOf) {
+  const warn = [], info = [], yr = yearOf(date), p = products.get(it.productId), unit = p?.unit || it.unit;
+  fl.forEach(f => {
+    const R = p ? rateFor(p, cropOf(f, yr), it.useId) : it, e = seasonUse(f, yr, skipOf(f)).find(x => x.productId === it.productId), nm = fl.length > 1 ? `${f.name}: ` : '';
+    const max = num(R.maxSeason), add = convAmt(it.rate, it.unit, unit), had = e?.total || 0;
+    if (max != null && add != null) { if (had + add > max + 1e-9) warn.push(`${nm}over the season max of ${max} ${unit}/ac${had ? ` (${r3(had)} already applied, this makes ${r3(had + add)})` : ''}`); else if (had) info.push(`${nm}${r3(had)} of ${max} ${unit}/ac used this season; this makes ${r3(had + add)}`); }
+    else if (had) info.push(`${nm}${r3(had)} ${unit}/ac already applied this season`);
+    const ma = num(R.maxApps); if (ma != null && e && e.apps.length + 1 > ma) warn.push(`${nm}this would be application ${e.apps.length + 1}; the label allows ${ma} per season`);
+    const rt = num(R.retreat), last = e?.apps.filter(a => a.date <= date).pop();
+    if (rt != null && last && daysApart(last.date, date) < rt) warn.push(`${nm}last applied ${fmt(last.date)}; the label needs ${rt} days between applications (not before ${fmt(addDays(last.date, rt))})`);
+  });
+  return { warn, info };
+}
+// Field page: product use this season, for staff and growers.
+function fieldUseSec(f) {
+  const l = seasonUse(f, season); if (!l.length) return '';
+  return `<div class="sec"><h2>Product use · ${season}</h2><div class="scroll"><table><thead><tr><th>Product</th><th>Applied</th><th>Season total / ac</th><th>Label max / season</th></tr></thead><tbody>
+  ${l.map(e => { const over = e.max != null && e.total > e.max + 1e-9; return `<tr><td><b>${esc(e.name)}</b></td><td class="small">${e.apps.map(a => `${fmt(a.date)} · ${esc(a.rate || '?')} ${esc(a.unit || '')}`).join('<br>')}</td>
+    <td>${e.odd && !e.total ? '—' : `${r3(e.total)} ${esc(e.unit)}`}${e.odd ? ' <span class="small muted">(some amounts not counted)</span>' : ''}</td>
+    <td>${e.max != null ? `${e.max} ${esc(e.unit)}${over ? ' <b style="color:var(--red)">⚠ over</b>' : ` <span class="small muted">· ${r3(Math.max(0, e.max - e.total))} left</span>`}` : '<span class="muted">—</span>'}${e.maxApps != null ? `<div class="small muted">${e.apps.length} of ${e.maxApps} applications</div>` : ''}</td></tr>`; }).join('')}
+  </tbody></table></div><p class="small muted" style="margin:6px 0 0">Counts applications marked applied or partly applied${staff() ? ', and Spray entries in the field history' : ''}. Always check the current label.</p></div>`;
 }
 function mixForm() {
   if (!xdraft || xdraft._for !== (view.id || 'new')) { const m = view.id ? mixes.get(view.id) : null; xdraft = m ? JSON.parse(JSON.stringify(m)) : { id: uid(), items: [{ productId: '', rate: '', unit: '' }], crops: [], carrier: '15' }; xdraft._for = view.id || 'new'; }
@@ -1231,13 +1321,14 @@ function mixForm() {
   <form id="xform" class="sec"><div class="grid">
     <div><label for="x_name">Mix name</label><input id="x_name" required value="${esc(m.name || '')}" placeholder="e.g. Soybean POST — waterhemp"></div>
     <div><label for="x_target">Target / purpose</label><input id="x_target" value="${esc(m.target || '')}" placeholder="e.g. Waterhemp, lambsquarters up to 4 in"></div>
-    <div><label for="x_carrier">Water (gal/ac)</label><input id="x_carrier" inputmode="decimal" value="${esc(m.carrier || '')}"></div></div>
+    <div><label for="x_carrier">Water (gal/ac)</label><input id="x_carrier" inputmode="decimal" value="${esc(m.carrier || '')}"><div class="row" style="margin-top:4px">${waterBtns(m.items.filter(x => x.productId), 'xWater', m.carrier)}</div>${waterWarn(m.items.filter(x => x.productId), m.carrier) ? `<div class="small" style="color:var(--red)">⚠ ${esc(waterWarn(m.items.filter(x => x.productId), m.carrier))}</div>` : ''}</div>
+    <div><label for="x_nozzle">Nozzles / droplet size</label><input id="x_nozzle" value="${esc(m.nozzle || '')}" placeholder="${esc(nozzleHint(m.items) || 'e.g. Coarse droplets, air-induction')}">${nozzleHint(m.items) && nozzleHint(m.items) !== m.nozzle ? `<div class="small muted">From the products: ${esc(nozzleHint(m.items))} <button type="button" class="btn sm" data-act="xNozzle">Use this</button></div>` : ''}</div></div>
   <label style="margin-top:12px">Crops</label><div class="row">${Object.keys(CROPS).filter(k => k !== 'other').map(k => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 10px 0 0;color:inherit"><input type="checkbox" class="x-crop" value="${k}" ${(m.crops || []).includes(k) ? 'checked' : ''}> ${cropLabel(k)}</label>`).join('')}</div>
   <label style="margin-top:12px">Use for${(m.scope || []).length ? '' : ' · every grower and farm'}</label>
   <p class="small muted" style="margin:0 0 4px">Leave everything unticked to offer this mix everywhere. Tick a grower for all their farms, or just certain farms. On those farms it's listed first.</p>
   <div class="fpick">${growerList().map(g => `<label class="chk"><input type="checkbox" class="x-scope" value="${esc(g.id)}|" ${(m.scope || []).includes(g.id + '|') ? 'checked' : ''}> <b>${esc(g.name)}</b> <span class="small muted">all farms</span></label>${(g.farms || []).map(fm => `<label class="chk" style="padding-left:22px"><input type="checkbox" class="x-scope" value="${esc(g.id)}|${esc(fm)}" ${(m.scope || []).includes(g.id + '|' + fm) ? 'checked' : ''}> ${esc(fm)}</label>`).join('')}`).join('') || '<p class="small muted">Add growers first to keep a mix to certain farms.</p>'}</div>
   <h3 style="font-size:20px;margin:14px 0 6px">Products</h3><p class="small muted" style="margin:0 0 4px">Enter them in any order: they're put in A.P.P.L.E.S. mixing order by formulation when you save, and on every rec sheet. Fill in each product's formulation (e.g. WG, SC, EC, SL) so it lands in the right spot.</p>
-  ${m.items.map((it, i) => { const pr = products.get(it.productId), w = [...new Set(((m.crops || []).length ? m.crops : ['']).map(c => rangeWarn(pr, it.rate, c)).filter(Boolean))].join(' · '); return `<div class="mixrow" data-i="${i}">
+  ${m.items.map((it, i) => { const pr = products.get(it.productId), w = [...new Set(((m.crops || []).length ? m.crops : ['']).map(c => rangeWarnAny(pr, it.rate, c)).filter(Boolean))].join(' · '); return `<div class="mixrow" data-i="${i}">
     <select class="x-prod" data-i="${i}" aria-label="Product ${i + 1}"><option value="">Pick a product…</option>${pl.map(p => `<option value="${esc(p.id)}" ${p.id === it.productId ? 'selected' : ''}>${esc(p.name)}${p.type ? ' · ' + esc(p.type) : ''}</option>`).join('')}</select>
     <input class="x-rate" inputmode="decimal" value="${esc(it.rate || '')}" placeholder="Rate" aria-label="Rate">
     <select class="x-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (it.unit || pr?.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span>
@@ -1252,7 +1343,7 @@ function mixForm() {
 }
 function readMix() {
   if (!xdraft) return; const g = id => document.getElementById(id)?.value.trim() ?? '';
-  Object.assign(xdraft, { name: g('x_name'), target: g('x_target'), carrier: g('x_carrier'), recText: g('x_rec'), notes: g('x_notes'), crops: [...document.querySelectorAll('.x-crop:checked')].map(c => c.value), scope: [...document.querySelectorAll('.x-scope:checked')].map(c => c.value) });
+  Object.assign(xdraft, { name: g('x_name'), target: g('x_target'), carrier: g('x_carrier'), nozzle: g('x_nozzle'), recText: g('x_rec'), notes: g('x_notes'), crops: [...document.querySelectorAll('.x-crop:checked')].map(c => c.value), scope: [...document.querySelectorAll('.x-scope:checked')].map(c => c.value) });
   document.querySelectorAll('.mixrow').forEach(r => { const it = xdraft.items[+r.dataset.i]; if (it) Object.assign(it, { productId: r.querySelector('.x-prod').value, rate: r.querySelector('.x-rate').value.trim(), unit: r.querySelector('.x-unit').value }); });
 }
 function saveMix() {
@@ -1277,7 +1368,22 @@ function groupsLine(items) { const by = {}; items.forEach(i => { const g = grpOf
 function adjSuggest(items) { const have = new Set(items.map(i => i.productId)), out = []; items.forEach(i => (products.get(i.productId)?.adjuvants || []).forEach(a => { if (a.productId && !have.has(a.productId) && products.get(a.productId)) { have.add(a.productId); out.push({ ...a, for: products.get(i.productId)?.name }); } })); return out; }
 const adjBtns = (items, act) => { const l = adjSuggest(items); return l.length ? `<div class="row" style="margin-top:6px"><span class="small muted">Suggested adjuvants:</span>${l.map(a => `<button type="button" class="btn sm" data-act="${act}" data-id="${esc(a.productId)}|${esc(a.rate || '')}|${esc(a.unit || '')}" title="Suggested with ${esc(a.for || '')}${a.note ? ' — ' + esc(a.note) : ''}">+ ${esc(products.get(a.productId).name)}${a.rate ? ` ${esc(a.rate)} ${esc(a.unit || '')}` : ''}</button>`).join('')}</div>` : ''; };
 // A copy of a library product for a visit or recommendation, as it stands today.
-function snapItem(i, crop) { const p = products.get(i.productId) || {}; return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', phi: rateFor(p, crop).phi || '', rup: !!p.rup }; }
+function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', rup: !!p.rup, ...useBits(R) }; }
+// The chosen label use and its limits, copied into a recommendation.
+const useBits = R => ({ useId: R.useId || '', use: R.n > 1 || R.use ? R.useLabel : '', phi: R.phi || '', maxSeason: R.maxSeason || '', maxApps: R.maxApps || '', retreat: R.retreat || '', timing: R.timing || '' });
+// Reads the editable parts of a recommendation's tank mix: rates, water, nozzles.
+function readMixBox(d) {
+  if (!d?.mix) return;
+  document.querySelectorAll('.vm-rate').forEach(r => { const it = d.mix.items[+r.dataset.i]; if (it) it.rate = r.value.trim(); });
+  const w = document.getElementById('vm_water'), n = document.getElementById('vm_nozzle'); if (w) d.mix.carrier = w.value.trim(); if (n) d.mix.nozzle = n.value.trim();
+}
+// Water suggestions from the products in a mix, as quick buttons (like adjuvants).
+function waterBtns(items, act, cur) {
+  const seen = new Set(), l = items.map(i => products.get(i.productId)).filter(p => p?.water && !seen.has(p.water) && seen.add(p.water));
+  return l.length ? `<span class="small muted">Suggested:</span>${l.map(p => `<button type="button" class="btn sm ${String(cur) === String(p.water) ? 'on' : ''}" data-act="${act}" data-id="${esc(p.water)}" title="From ${esc(p.name)}">${esc(p.water)} gal/ac</button>`).join('')}` : '';
+}
+const waterWarn = (items, carrier) => { const c = num(carrier); if (c == null) return ''; const lo = items.map(i => products.get(i.productId)).filter(p => num(p?.waterMin) != null && c < num(p.waterMin)); return lo.length ? `Below the label minimum water for ${lo.map(p => `${p.name} (${p.waterMin} gal/ac)`).join(', ')}` : ''; };
+const nozzleHint = items => [...new Set(items.map(i => products.get(i.productId)?.nozzle).filter(Boolean))].join('; ');
 
 /* ---------- Mixing order (A.P.P.L.E.S.), from each product's formulation ---------- */
 // Step, label. AMS / water conditioners go in first; adjuvants and surfactants near the end; fertilizer last.
@@ -1312,25 +1418,35 @@ function useMix(id, target, crop) {
   const d = target || draft;
   const m = mixes.get(id); if (!m) return;
   const items = (m.items || []).map(i => snapItem(i, crop));
-  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', target: m.target || '', crop: crop || '', items: applesSort(items) };
+  const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', nozzle: m.nozzle || nozzleHint(m.items || []), target: m.target || '', crop: crop || '', items: applesSort(items) };
   const w = mixWording(d.mix), cur = (document.getElementById('v_rec')?.value || d.rec || '').trim();
   d.rec = !cur || (old && cur === mixWording(old)) ? w : cur + '\n\n' + w;
   toast(`${m.name} added to the recommendation`);
 }
 const mixTotals = (it, acres) => { const r = num(it.rate), a = num(acres); if (r == null || !a || it.unit === '% v/v') return ''; const [n, u] = bigUnit(r * a, it.unit); return `${fmtN(n)} ${u}`; };
-function visitMixTable(d, f) {
-  const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0));
+function visitMixTable(d, f, ctx = {}) {
+  const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), fl = ctx.fl || [], date = ctx.date || today(), skipOf = ctx.skipOf || (() => '');
+  const ww = waterWarn(m.items, m.carrier), nh = nozzleHint(m.items);
   return `<div class="mixbox"><div class="row" style="justify-content:space-between"><b>Tank mix: ${esc(m.name)}</b><button type="button" class="btn sm warn" data-act="vMixClear">Remove mix</button></div>
-  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => { const w = rangeWarn(products.get(i.productId), i.rate, m.crop); return `<tr><td><b>${k + 1}. ${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}<div class="small muted">${esc(stepLabel(i))}</div>${w ? `<div class="small" style="color:var(--red)">⚠ ${esc(w)}</div>` : ''}</td><td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}${aiPerUnit(prodOf(i), i.unit) ? `<div class="small">or <input class="vm-ai" data-i="${k}" value="${esc(aiOf(prodOf(i), i.rate, i.unit) != null ? r3(aiOf(prodOf(i), i.rate, i.unit)) : '')}" inputmode="decimal" style="width:70px;display:inline-block;padding:4px 6px" aria-label="${esc(i.name)} lb a.i. per acre"> lb a.i.</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => {
+    const pr = products.get(i.productId), ul = usesFor(pr, m.crop), w = rangeWarn(pr, i.rate, m.crop, i.useId), L = fl.length ? limitNotes(i, fl, date, skipOf) : { warn: [], info: [] };
+    return `<tr><td><b>${k + 1}. ${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}<div class="small muted">${esc(stepLabel(i))}</div>
+    ${ul.length > 1 ? `<select class="vm-use" data-i="${k}" aria-label="${esc(i.name)} label use" style="margin-top:4px;padding:4px 6px">${ul.map(u => `<option value="${esc(u.id)}" ${u.id === i.useId ? 'selected' : ''}>${esc(useLabel(u))}</option>`).join('')}</select>` : ''}
+    ${[i.timing ? 'Timing: ' + i.timing : '', i.phi ? 'PHI ' + i.phi : '', i.retreat ? `retreat ${i.retreat} days` : '', i.maxSeason ? `max ${i.maxSeason} ${i.unit}/season` : ''].filter(Boolean).length ? `<div class="small muted">${esc([i.timing ? 'Timing: ' + i.timing : '', i.phi ? 'PHI ' + i.phi : '', i.retreat ? `retreat ${i.retreat} days` : '', i.maxSeason ? `max ${i.maxSeason} ${i.unit}/season` : ''].filter(Boolean).join(' · '))}</div>` : ''}
+    ${[w, ...L.warn].filter(Boolean).map(x => `<div class="small" style="color:var(--red)">⚠ ${esc(x)}</div>`).join('')}${L.info.map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td>
+    <td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}${aiPerUnit(prodOf(i), i.unit) ? `<div class="small">or <input class="vm-ai" data-i="${k}" value="${esc(aiOf(prodOf(i), i.rate, i.unit) != null ? r3(aiOf(prodOf(i), i.rate, i.unit)) : '')}" inputmode="decimal" style="width:70px;display:inline-block;padding:4px 6px" aria-label="${esc(i.name)} lb a.i. per acre"> lb a.i.</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
   ${adjBtns(m.items, 'vAdj')}
-  <p class="small muted" style="margin:6px 0 0">${groupsLine(m.items) ? `Groups: ${esc(groupsLine(m.items))}. ` : ''}${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates here can be changed for this visit only.</p></div>`;
+  <div class="grid" style="margin-top:8px"><div><label for="vm_water">Water (gal/ac)</label><input id="vm_water" inputmode="decimal" value="${esc(m.carrier || '')}"><div class="row" style="margin-top:4px">${waterBtns(m.items, 'vWater', m.carrier)}</div>${ww ? `<div class="small" style="color:var(--red)">⚠ ${esc(ww)}</div>` : ''}</div>
+    <div><label for="vm_nozzle">Nozzles / droplet size</label><input id="vm_nozzle" value="${esc(m.nozzle || '')}" placeholder="${esc(nh || 'e.g. Medium to coarse droplets, flat-fan')}">${nh && nh !== m.nozzle ? `<div class="small muted">From the products: ${esc(nh)} <button type="button" class="btn sm" data-act="vNozzle">Use this</button></div>` : ''}</div></div>
+  <p class="small muted" style="margin:6px 0 0">${groupsLine(m.items) ? `Groups: ${esc(groupsLine(m.items))}. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates, water and nozzles here can be changed for this recommendation only.</p></div>`;
 }
 function reportMixTable(v, f) {
-  const m = v.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), phis = m.items.filter(i => i.phi).map(i => `${i.name}: ${i.phi}`);
+  const m = v.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), lim = (k, fn) => m.items.filter(i => i[k]).map(i => `${i.name}${i.use ? ` (${i.use})` : ''}: ${fn(i)}`);
+  const phis = lim('phi', i => i.phi), rts = lim('retreat', i => `${i.retreat} days`), mxs = lim('maxSeason', i => `${i.maxSeason} ${i.unit}/ac${i.maxApps ? `, ${i.maxApps} applications` : ''}`);
   return `<h3 style="font-size:20px;margin:14px 0 6px">Tank mix: ${esc(m.name)}</h3>
   <p class="small" style="margin:0 0 6px">Mixing order (A.P.P.L.E.S.): fill the tank ½–¾ with water and start agitation, then add in the order below, letting each go into solution before the next. Follow any label directions that differ.</p>
-  <div class="scroll"><table><thead><tr><th>#</th><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${applesSort(m.items).map((i, k) => `<tr><td><b>${k + 1}</b></td><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}<div class="small muted">${esc(stepLabel(i))}</div></td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}${aiTxt(prodOf(i), i.rate, i.unit) ? `<div class="small muted">${aiTxt(prodOf(i), i.rate, i.unit)}</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
-  <p class="small" style="margin:6px 0 0">${groupsLine(m.items) ? `Mode-of-action groups: ${esc(groupsLine(m.items))}. ` : ''}${m.carrier ? `Water: ${esc(m.carrier)} gal/ac. ` : ''}${rei ? `<b>REI: ${rei} hours</b> (longest in the mix). ` : ''}${phis.length ? `PHI — ${esc(phis.join('; '))}. ` : ''}Always read and follow the label.</p>`;
+  <div class="scroll"><table><thead><tr><th>#</th><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${applesSort(m.items).map((i, k) => `<tr><td><b>${k + 1}</b></td><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}<div class="small muted">${esc(stepLabel(i))}</div>${i.use ? `<div class="small">Label use: ${esc(i.use)}</div>` : ''}${i.timing ? `<div class="small">Timing: ${esc(i.timing)}</div>` : ''}</td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}${aiTxt(prodOf(i), i.rate, i.unit) ? `<div class="small muted">${aiTxt(prodOf(i), i.rate, i.unit)}</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+  <p class="small" style="margin:6px 0 0">${m.carrier ? `<b>Water: ${esc(m.carrier)} gal/ac.</b> ` : ''}${m.nozzle ? `<b>Nozzles:</b> ${esc(m.nozzle)}. ` : ''}${groupsLine(m.items) ? `Mode-of-action groups: ${esc(groupsLine(m.items))}. ` : ''}${rei ? `<b>REI: ${rei} hours</b> (longest in the mix). ` : ''}${phis.length ? `PHI — ${esc(phis.join('; '))}. ` : ''}${rts.length ? `Minimum retreat interval — ${esc(rts.join('; '))}. ` : ''}${mxs.length ? `Max per season — ${esc(mxs.join('; '))}. ` : ''}Always read and follow the label.</p>`;
 }
 
 /* ---------- Recommendations: added to a scout's report, or written on their own for one or more fields ---------- */
@@ -1338,10 +1454,10 @@ let rdraft = null, rtab = 'visits';
 const recFields = r => (r.fieldIds || []).map(id => fields.get(id)).filter(Boolean);
 const acresOf = fl => fl.reduce((t, f) => t + (num(f.acres) || 0), 0);
 const recTitle = r => r.title || recFields(r).map(f => f.name).join(', ') || 'Recommendation';
-function recBody(d, crop, acres, f) {
+function recBody(d, crop, acres, f, ctx) {
   return `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>
   ${mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>'}
-  ${d.mix ? visitMixTable(d, { acres: acres ? fmtN(acres) : '' }) : ''}
+  ${d.mix ? visitMixTable(d, { acres: acres ? fmtN(acres) : '' }, ctx) : ''}
   <label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>`;
 }
 function recForm() {
@@ -1360,7 +1476,7 @@ function recForm() {
     <form id="rform" class="sec"><div class="grid" style="margin-bottom:10px">
       <div><label for="r_action">Status</label><select id="r_action">${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === d.action ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label for="r_follow">Re-scout / follow-up by</label><input id="r_follow" type="date" value="${esc(d.followUp || '')}"></div></div>
-      ${recBody(d, crop, num(f.acres), f)}
+      ${recBody(d, crop, num(f.acres), f, { fl: f.id ? [f] : [], date: today(), skipOf: () => 'visit:' + v.id })}
       <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="report" data-id="${esc(view.vid)}">Cancel</button></div></form>`;
   }
   const g = growerRecs.get(d.growerId), fl = g ? [...fields.values()].filter(f => f.growerId === g.id && (isCurrent(f) || d.fieldIds.includes(f.id))).sort((a, b) => ((a.farm || '') + a.name).localeCompare((b.farm || '') + b.name)) : [];
@@ -1372,7 +1488,7 @@ function recForm() {
     <div><label for="r_applyBy">Apply by (optional)</label><input id="r_applyBy" type="date" value="${esc(d.applyBy || '')}"></div>
     <div><label for="r_title">Title (optional)</label><input id="r_title" value="${esc(d.title || '')}" placeholder="e.g. Fungicide for Cercospora"></div></div>
   ${g ? `<label style="margin-top:12px">Fields${sel.length ? ` · ${sel.length} picked, ${fmtN(acres)} ac` : ''}</label><div class="fpick">${fl.map(f => `<label class="chk"><input type="checkbox" class="r-f" value="${esc(f.id)}" ${d.fieldIds.includes(f.id) ? 'checked' : ''}> <span><b>${esc(f.name)}</b> <span class="small muted">${esc([f.farm, cropLabel(cropOf(f, yr)), f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</span></span></label>`).join('') || '<p class="small muted">This grower has no fields yet.</p>'}</div>` : '<p class="small muted" style="margin:10px 0 0">Pick a grower to choose fields.</p>'}
-  <div style="margin-top:12px">${recBody(d, crop, acres, sel[0])}</div>
+  <div style="margin-top:12px">${recBody(d, crop, acres, sel[0], { fl: sel, date: d.applyBy || d.date || today(), skipOf: x => `rec:${d.id}:${x.id}` })}</div>
   <div style="margin-top:10px"><label for="r_notes">Internal notes (not shown to the grower)</label><textarea id="r_notes" style="min-height:50px">${esc(d.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="${view.id ? 'rec' : 'recsList'}" data-id="${esc(view.id || '')}">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delRec" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'Q' + view.id ? 'Tap again to delete' : 'Delete'}</button>` : ''}</div></form>`;
 }
@@ -1382,7 +1498,7 @@ function readRec() {
   else { Object.assign(d, { growerId: g('r_grower'), date: g('r_date') || today(), applyBy: g('r_applyBy'), title: g('r_title'), notes: g('r_notes') }); if (document.querySelector('.r-f')) d.fieldIds = [...document.querySelectorAll('.r-f:checked')].map(c => c.value); }
   if (document.getElementById('v_rec')) d.rec = g('v_rec');
   const before = d.mix ? mixWording(d.mix) : null;
-  document.querySelectorAll('.vm-rate').forEach(r => { const it = d.mix?.items[+r.dataset.i]; if (it) it.rate = r.value.trim(); });
+  readMixBox(d);
   if (before && (d.rec || '').trim() === before) d.rec = mixWording(d.mix);
 }
 function saveRec() {
@@ -1423,7 +1539,7 @@ function recView() {
 function recText(r) {
   const fl = recFields(r), L2 = [`Recommendation — ${recTitle(r)}`, `${r.grower || ''} · ${fmt(r.date)}${r.applyBy ? ' · apply by ' + fmt(r.applyBy) : ''}`, `Fields: ${fl.map(f => `${f.name}${f.acres ? ' (' + f.acres + ' ac)' : ''}`).join(', ')}`, ''];
   if (r.rec) L2.push(r.rec);
-  if (r.mix?.items?.length) { L2.push('', `Tank mix: ${r.mix.name}${r.mix.carrier ? ` in ${r.mix.carrier} gal/ac` : ''}`); applesSort(r.mix.items).forEach((i, k) => L2.push(`${k + 1}. ${i.name} — ${i.rate} ${i.unit === '% v/v' ? '% v/v' : i.unit + '/ac'}${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); }
+  if (r.mix?.items?.length) { L2.push('', `Tank mix: ${r.mix.name}${r.mix.carrier ? ` in ${r.mix.carrier} gal/ac` : ''}`); applesSort(r.mix.items).forEach((i, k) => L2.push(`${k + 1}. ${i.name} — ${i.rate} ${i.unit === '% v/v' ? '% v/v' : i.unit + '/ac'}${i.use ? ` · ${i.use}` : ''}${i.phi ? ` · PHI ${i.phi}` : ''}${i.epa ? ` (EPA Reg. No. ${i.epa})` : ''}`)); if (r.mix.nozzle) L2.push(`Nozzles: ${r.mix.nozzle}`); }
   return L2.join('\n');
 }
 function recsView() {
@@ -1996,6 +2112,11 @@ const acts = {
     if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix);
     render(); toast(`${products.get(pid)?.name || 'Adjuvant'} added`);
   },
+  useAdd: () => { document.getElementById('useList')?.insertAdjacentHTML('beforeend', useRow({})); },
+  useDel: (_, b) => { const r = b.closest('.userow'); if (document.querySelectorAll('.userow').length > 1) r.remove(); else r.querySelectorAll('input').forEach(x => x.value = ''); },
+  xWater: w => { readMix(); xdraft.carrier = w; render(); }, xNozzle: () => { readMix(); xdraft.nozzle = nozzleHint(xdraft.items); render(); },
+  vWater: w => { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft, before = mixWording(d.mix); d.mix.carrier = w; if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix); render(); },
+  vNozzle: () => { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft; d.mix.nozzle = nozzleHint(d.mix.items); render(); },
   xDel: i => { readMix(); xdraft.items.splice(+i, 1); render(); },
   vMixDel: i => { if (view.name === 'recForm') { readRec(); rdraft.mix.items.splice(+i, 1); if (!rdraft.mix.items.length) delete rdraft.mix; render(); return; } readVisit(); const before = mixWording(draft.mix); draft.mix.items.splice(+i, 1); if (!draft.mix.items.length) { if ((draft.rec || '').trim() === before) draft.rec = ''; delete draft.mix; } else if ((draft.rec || '').trim() === before) draft.rec = mixWording(draft.mix); render(); },
   vMixClear: () => { if (view.name === 'recForm') { readRec(); if (rdraft.mix && (rdraft.rec || '').trim() === mixWording(rdraft.mix)) rdraft.rec = ''; delete rdraft.mix; render(); return; } readVisit(); if (draft.mix && (draft.rec || '').trim() === mixWording(draft.mix)) draft.rec = ''; delete draft.mix; render(); },
@@ -2072,6 +2193,7 @@ app.addEventListener('change', async e => {
   if (id === 'fpast') { filter.past = e.target.checked; render(); }
   if (e.target.classList.contains('m-type')) { const em = e.target.dataset.id, old = members.get(em); if (old) { const m = memberFrom(em, e.target.value, old); put('members', m); toast(`${em} is now ${m.role === 'grower' ? 'a grower account for ' + m.growerName : 'a scout'}`); render(); } }
   if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = rateFor(pr, (xdraft.crops || [])[0]).rate || ''; } render(); return; }
+  if (e.target.classList.contains('vm-use')) { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft, it = d?.mix?.items[+e.target.dataset.i], pr = products.get(it?.productId); if (it && pr) { const old = rateFor(pr, d.mix.crop, it.useId), R = rateFor(pr, d.mix.crop, e.target.value), before = mixWording(d.mix); Object.assign(it, useBits(R)); if (R.rate && (!it.rate || it.rate === old.rate)) it.rate = R.rate; if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix); } render(); return; }
   if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); useMix(e.target.value, rdraft, cropOf(f, yearOf(v ? v.date : rdraft.date || today())) || ''); } else { readVisit(); useMix(e.target.value, null, cropOf(fields.get(draft.fieldId), yearOf(draft.date)) || ''); } render(); return; }
   if (view.name === 'recForm' && (id === 'r_grower' || e.target.classList.contains('r-f'))) { readRec(); if (id === 'r_grower') rdraft.fieldIds = []; render(); return; }
   if (id === 'h_type') { const keep = ['year', 'date', 'details'].map(k => [k, document.getElementById('h_' + k)?.value || '']); view.htype = e.target.value; render(); keep.forEach(([k, val]) => { const x = document.getElementById('h_' + k); if (x) x.value = val; }); return; }
