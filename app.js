@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-22c'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-22d'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,6 +29,7 @@ const CROPS = {
   sunflower: { label: 'Sunflower', stages: ['VE', ...range('V', 2, 24, 2), 'R1', 'R2', 'R3', 'R4', 'R5.1', 'R5.5', 'R5.9', 'R6', 'R7', 'R8', 'R9'], Insect: ['Banded sunflower moth', 'Red sunflower seed weevil', 'Sunflower midge', 'Sunflower stem weevil', 'Sunflower beetle', 'Sunflower head moth', 'Lygus bugs', 'Cutworms', 'Grasshoppers', 'Painted lady (thistle caterpillar)'], Disease: ['Sclerotinia head rot', 'Sclerotinia wilt (basal stalk rot)', 'Rust', 'Phomopsis stem canker', 'Downy mildew', 'Verticillium wilt', 'Alternaria leaf spot', 'Rhizopus head rot', 'Charcoal rot'] },
   drybean: { label: 'Dry bean', stages: ['VE', 'VC', ...range('V', 1, 6), ...range('R', 1, 9)], Insect: ['Seedcorn maggot', 'Potato leafhopper', 'Bean leaf beetle', 'Western bean cutworm', 'Lygus bugs', 'Spider mites', 'Grasshoppers', 'Cutworms'], Disease: ['White mold', 'Bacterial brown spot', 'Common bacterial blight', 'Halo blight', 'Rust', 'Anthracnose', 'Root rots (Fusarium, Rhizoctonia)', 'Bean common mosaic'] },
   canola: { label: 'Canola', stages: ['Cotyledon', '2-leaf', '4-leaf', '6+ leaf', 'Bolting', 'Early flower (10%)', 'Full flower (50%)', 'End of flower', 'Pod fill', 'Swathing / ripening'], Insect: ['Flea beetles', 'Diamondback moth', 'Bertha armyworm', 'Lygus bugs', 'Cabbage seedpod weevil', 'Swede midge', 'Aphids', 'Grasshoppers', 'Cutworms'], Disease: ['Sclerotinia stem rot', 'Blackleg', 'Alternaria black spot', 'Clubroot', 'Aster yellows', 'Downy mildew', 'Root rots'] },
+  fallow: { label: 'Fallow', stages: [], Insect: [], Disease: [] },
   other: { label: 'Other', stages: [], Insect: [], Disease: [] }
 };
 const CATS = ['Insect', 'Disease', 'Weed', 'Nutrient', 'Other'];
@@ -42,7 +43,7 @@ const ACT = { none: 'No action', monitor: 'Monitor', treat: 'Action needed' };
 const ACOL = { none: '#2d6a3a', monitor: '#c98a00', treat: '#b3261e', new: '#d9d4c3' };
 /* ---------- field colors on the map: by status, crop, farm or grower ---------- */
 // Chosen to tell apart at a glance over imagery: bright yellow corn, deep brown wheat, red-orange sunflower.
-const CROPCOL = { corn: '#ffe600', soybean: '#2ecc40', wheat: '#7a4a1e', sugarbeet: '#b04fd6', sunflower: '#ff5a1f', drybean: '#e85d9b', canola: '#13b8a6', other: '#3fa9f5' };
+const CROPCOL = { corn: '#ffe600', soybean: '#2ecc40', wheat: '#7a4a1e', sugarbeet: '#b04fd6', sunflower: '#ff5a1f', drybean: '#e85d9b', canola: '#13b8a6', fallow: '#c9a97a', other: '#3fa9f5' };
 const PALETTE = ['#e6194b', '#3cb44b', '#ffe119', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#bfef45', '#fabed4', '#469990', '#9a6324', '#800000', '#aaffc3', '#000075', '#ffd8b1'];
 const NOCOL = '#d9d4c3';
 const hashCol = t => { let h = 0; for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
@@ -93,7 +94,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -449,7 +450,7 @@ function field() {
   return `<div class="title"><div><p class="muted small" style="margin:0 0 4px">${S && f.growerId && growerRecs.has(f.growerId) ? `<a href="#" data-act="grower" data-id="${esc(f.growerId)}">${esc(f.grower || growerRecs.get(f.growerId).name)}</a>${f.farm ? ' · ' + esc(f.farm) : ''}` : esc([f.grower, f.farm].filter(Boolean).join(' · '))}</p><h2>${esc(f.name)}</h2>${S && !isCurrent(f) ? `<p class="small" style="margin:6px 0 0"><span class="pill p-new">Past field</span> Kept on file; not shown on the map. ${f.inactive ? 'Edit the field to bring it back.' : 'Its grower is marked as a past client.'}</p>` : ''}</div>
     <div class="row">${seasonSel('fy')}${S ? `<button class="btn go" data-act="newVisit" data-id="${esc(f.id)}">+ Scouting visit</button><button class="btn" data-act="editField" data-id="${esc(f.id)}">Edit field</button>` : ''}</div></div>
   <div class="sec"><dl class="facts">
-    <div><dt>${season} crop</dt><dd>${esc(cropLabel(k.crop) || '—')}${k.variety ? ` · ${esc(k.variety)}` : ''}</dd></div>
+    <div><dt>${season} crop</dt><dd>${esc(cropLabel(k.crop) || '—')}${k.variety ? ` · ${esc(k.variety)}` : ''}${traitTag(f)}</dd></div>
     <div><dt>Acres</dt><dd>${esc(f.acres || '—')}${polys.length ? ` <span class="small muted">(boundary ${Geo.acres(polys).toFixed(1)})</span>` : ''}</dd></div>
     <div><dt>Planted</dt><dd>${k.planted ? fmt(k.planted) : '—'}</dd></div>
     ${S ? `<div><dt>Status</dt><dd>${pill(statusOf(f.id))}</dd></div>` : ''}
@@ -466,6 +467,7 @@ function field() {
   ${S ? fieldJournal(f) : ''}
   ${fieldUseSec(f)}
   ${S ? fieldRotation(f) : ''}
+  ${S ? bdBox(f) : ''}
   ${S ? fieldHistory(f) : ''}
   <h2 style="font-size:26px;margin:20px 0 10px">${S ? `${season} season · ${vs.length} visit${vs.length === 1 ? '' : 's'}` : `${season} reports`}</h2>
   <div class="list">${vs.map(v => `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${fmt(v.date)}${v.stage ? ` · ${esc(v.stage)}` : ''}</h3>
@@ -533,7 +535,7 @@ function restrictions(f, since = today()) {
   fieldApps(f).forEach(a => {
     Object.entries(a.p.rotation).forEach(([crop, r]) => {
       if (crop === 'other') { other.push({ text: r, p: a.p, date: a.date }); return; }
-      const m = num(r.months), until = m != null ? addMonths(a.date, m) : null;
+      const m = num(r.months), until = m != null ? (r.unit === 'days' ? addDays(a.date, Math.round(m)) : addMonths(a.date, m)) : null;
       if (until && until < since && !r.note) return;
       const cur = by[crop]; if (!cur || (until || '9999') > (cur.until || '')) by[crop] = { until, note: r.note, p: a.p, date: a.date, months: r.months };
     });
@@ -617,6 +619,7 @@ function fieldForm() {
     <div><label for="f_farm">Farm / operation</label><input id="f_farm" list="farmlist" value="${esc(f.farm || '')}"><datalist id="farmlist">${gfarms.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
     <div><label for="f_crop">${season} crop</label><select id="f_crop"><option value="">—</option>${Object.entries(CROPS).map(([k, c]) => `<option value="${k}" ${k === f.crop ? 'selected' : ''}>${c.label}</option>`).join('')}${f.crop && !CROPS[f.crop] ? `<option value="${esc(f.crop)}" selected>${esc(cropLabel(f.crop))}</option>` : ''}</select></div>
     ${inp('variety', season + ' hybrid / variety')}
+    <div style="grid-column:1/-1"><label>${season} herbicide traits</label><div class="row">${TRAITS.map(t => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 10px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="f-trait" value="${t}" ${(k.traits || []).includes(t) ? 'checked' : ''}> ${t}</label>`).join('')}</div></div>
     ${inp('acres', 'Acres', 'number', 'step="0.1" min="0" inputmode="decimal"', ng || f.acres)}
     ${inp('planted', season + ' planting date', 'date')}
     ${view.geom ? '' : inp('lat', 'Latitude', 'text', 'inputmode="decimal" placeholder="e.g. 46.2652"') + inp('lng', 'Longitude', 'text', 'inputmode="decimal" placeholder="e.g. -96.6059"')}
@@ -631,7 +634,7 @@ function saveField() {
   const g = k => document.getElementById('f_' + k)?.value.trim() ?? '';
   const base = view.id ? fields.get(view.id) : { id: uid(), created: today() };
   const years = { ...(base.years || (base.crop ? { [legacyYear(base)]: { crop: base.crop, variety: base.variety || '', planted: base.planted || '' } } : {})) };
-  years[season] = { crop: g('crop'), variety: g('variety'), planted: g('planted') };
+  years[season] = { ...(years[season] || {}), crop: g('crop'), variety: g('variety'), planted: g('planted'), traits: [...document.querySelectorAll('.f-trait:checked')].map(c => c.value) };
   const gr = growerByName(g('grower')), farm = g('farm');
   if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
   const o = { ...base, name: g('name'), grower: gr?.name || '', growerId: gr?.id || '', farm, years, acres: g('acres'), notes: g('notes') };
@@ -640,6 +643,7 @@ function saveField() {
   o.legalText = g('legalText'); if (!o.legalText) delete o.legalText;
   if (base.growerId !== o.growerId) fieldVisits(o.id).forEach(v => put('visits', isBoss() ? { ...v, growerId: o.growerId } : { ...v, growerId: o.growerId, shared: false, review: 'pending' }));
   if (!view.geom) { o.lat = g('lat'); o.lng = g('lng'); }
+  if (view.drove) o.bdrv = { ...(o.bdrv || {}), last: today() };
   if (view.geom) { const c = Geo.centroid(view.geom); o.geom = JSON.stringify(view.geom); o.lat = c[1].toFixed(6); o.lng = c[0].toFixed(6); }
   if (!o.name) { toast('Give the field a name'); return; }
   put('fields', o); toast('Field saved'); go({ name: 'field', id: o.id });
@@ -692,7 +696,7 @@ function visitForm() {
     ${!isBoss() ? '<p class="small muted" style="margin:0">Recommendations for the grower are added by Hoversten Crop Consulting when they review this report.</p>' : ''}
     ${isBoss() ? `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>` : ''}
     ${!isBoss() ? '' : mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : isBoss() ? '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>' : ''}
-    ${isBoss() && d.mix ? visitMixTable(d, f, { fl: f?.id ? [f] : [], date: d.date || today(), skipOf: () => 'visit:' + d.id }) : ''}
+    ${isBoss() && d.mix ? visitMixTable(d, f, { fl: f?.id ? [f] : [], date: d.date || today(), skipOf: () => 'visit:' + d.id, nbOf: () => nbList(d) }) : ''}
     ${isBoss() ? `<label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>` : ''}
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
   ${!isBoss() ? '' : (() => { const jn = d.journalNoteId ? notes.get(d.journalNoteId) : null; return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0">Field journal</h2><button class="btn sm" type="button" data-act="obsToJournal">Use today's observations</button></div>
@@ -913,7 +917,90 @@ function nbList(v) {
   return list;
 }
 const nbSorted = list => [...list].sort((a, b) => DIR8.findIndex(d => d[0] === a.dir) - DIR8.findIndex(d => d[0] === b.dir));
-const nbIcon = (x, showNote, editing) => L.divIcon({ className: 'nbr-lbl' + (editing ? ' edit' : ''), html: `<span><b>${esc(x.crop || (editing ? 'Crop?' : '—'))}</b>${showNote && x.note ? `<i>${esc(x.note)}</i>` : ''}</span>`, iconSize: [0, 0] });
+const nbIcon = (x, showNote, editing, lvl) => L.divIcon({ className: 'nbr-lbl' + (editing ? ' edit' : '') + (lvl ? ' d-' + lvl : ''), html: `<span><b>${esc(x.crop || (editing ? 'Crop?' : '—'))}</b>${showNote && x.note ? `<i>${esc(x.note)}</i>` : ''}</span>`, iconSize: [0, 0] });
+
+/* ---------- Herbicide traits on fields, and drift to the neighbors ---------- */
+const TRAITS = ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist E3', 'Enlist corn', 'Xtend', 'XtendFlex', 'Clearfield'];
+const traitsOf = (f, y = season) => cy(f, y).traits || [];
+const traitTag = (f, y) => traitsOf(f, y).length ? ` <b class="trait">${esc(traitsOf(f, y).join(' · '))}</b>` : '';
+const driftSites = () => ({ ...Object.fromEntries(cropKeys().map(k => [k, cropLabel(k)])), garden: 'Homes / gardens', trees: 'Trees / shelterbelts', pasture: 'Pasture / hay / alfalfa / CRP', water: 'Water / wetlands' });
+const DRIFT = { yes: 'Sensitive', maybe: 'Caution: may be sensitive', no: 'Not sensitive' };
+const DCOL = { red: '#e0262b', yellow: '#f2c200', green: '#2fb34a' }, LVL = { red: 3, yellow: 2, green: 1 }, DWORD = { red: 'Sensitive', yellow: 'Caution', green: 'Not sensitive' };
+// Reads a neighbor's crop as typed ("RR soybeans", "Enlist beans", "garden") into a crop or land use and its traits.
+function parseNb(t) {
+  const s = String(t || '').toLowerCase();
+  const site = /dry ?beans?|pinto|navy|kidney|black beans?/.test(s) ? 'drybean' : /soy|\bbeans?\b/.test(s) ? 'soybean' : /sugar ?beets?|\bbeets?\b/.test(s) ? 'sugarbeet' : /corn/.test(s) ? 'corn' : /wheat|durum|barley|oats|small grain/.test(s) ? 'wheat' : /sunflower|sunnies/.test(s) ? 'sunflower' : /canola/.test(s) ? 'canola' : /fallow/.test(s) ? 'fallow'
+    : /garden|home|house|yard|farmstead|town/.test(s) ? 'garden' : /tree|shelterbelt|grove|orchard|windbreak/.test(s) ? 'trees' : /pasture|hay|alfalfa|grass|crp/.test(s) ? 'pasture' : /water|wetland|slough|pond|lake|river|creek/.test(s) ? 'water' : '';
+  const tr = [];
+  if (/xtend ?flex|\bxf\b/.test(s)) tr.push('XtendFlex'); else if (/xtend/.test(s)) tr.push('Xtend');
+  if (/enlist|\be3\b/.test(s)) tr.push(site === 'corn' ? 'Enlist corn' : 'Enlist E3');
+  if (/\brr\b|roundup|round-up|truflex/.test(s)) tr.push('Roundup Ready');
+  if (/\bll\b|liberty/.test(s)) tr.push('LibertyLink');
+  if (/clearfield|\bcl\b/.test(s)) tr.push('Clearfield');
+  if (/conv|non-?gmo|food grade|organic/.test(s)) tr.push('Conventional');
+  return { site, traits: tr };
+}
+// One product against one neighbor: red (sensitive), yellow (caution), green (not sensitive), or null if not marked.
+function driftOf(p, text) {
+  const { site, traits } = parseNb(text), s = p?.drift?.[site]; if (!site || !s) return null;
+  if (s === 'no') return { lvl: 'green', why: `not sensitive to ${p.name}` };
+  if (s === 'maybe') return { lvl: 'yellow', why: `may be sensitive to ${p.name}` };
+  const tol = p.tolTraits || [];
+  if (tol.length && traits.some(t => tol.includes(t))) return { lvl: 'green', why: `${traits.join(', ')} tolerates ${p.name}` };
+  if (tol.length && !traits.length && cropKeys().includes(site) && site !== 'fallow') return { lvl: 'yellow', why: `sensitive to ${p.name} unless it's ${tol.join(' or ')} (trait not recorded)` };
+  return { lvl: 'red', why: `sensitive to ${p.name}` };
+}
+// The whole mix against one neighbor: the worst product decides.
+const itemProd = i => i.drift || i.tolTraits ? i : products.get(i.productId) || i;
+function driftFor(items, text) {
+  let lvl = null; const why = [];
+  (items || []).forEach(i => { const d = driftOf(itemProd(i), text); if (!d) return; if (!lvl || LVL[d.lvl] > LVL[lvl]) lvl = d.lvl; why.push(d); });
+  return lvl ? { lvl, why: why.filter(d => d.lvl === lvl).map(d => d.why) } : null;
+}
+// Colors each side of a field's boundary by the rated neighbor across from it.
+function driftEdges(f, nb, items) {
+  const polys = geomOf(f), out = [], F = fieldFrame(f); if (!polys.length || !F) return out;
+  const rated = nb.filter(x => x.crop && x.lat != null).map(x => ({ ...x, d: driftFor(items, x.crop), di: DIR8.findIndex(d => d[0] === dirAt(f, x.lat, x.lng)) })).filter(x => x.d);
+  if (!rated.length) return out;
+  polys.forEach(p => p.forEach(r => { for (let k = 0; k < r.length - 1; k++) {
+    const a = r[k], b = r[k + 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], di = DIR8.findIndex(d => d[0] === dirAt(f, mid[1], mid[0]));
+    let best = null, bd = Infinity;
+    rated.forEach(x => { const diff = Math.min((x.di - di + 8) % 8, (di - x.di + 8) % 8); if (diff > 1) return; const dd = ((x.lng - mid[0]) * F.kx) ** 2 + ((x.lat - mid[1]) * KYm) ** 2; if (dd < bd) { bd = dd; best = x; } });
+    if (best) out.push({ pts: [a, b], color: DCOL[best.d.lvl], lvl: best.d.lvl });
+  } }));
+  return out;
+}
+// Neighbors for a field this season: from its latest scouting visit that has them.
+function nbForField(f, yr) { const v = fieldVisits(f.id, yr).find(x => nbList(x).some(n => n.crop)); return v ? nbList(v).filter(x => x.crop) : []; }
+const DRIFT_NOTE = 'Neighboring crops and drift ratings are a guide only. They are based on what Hoversten Crop Consulting recorded and may be incomplete or out of date. The applicator is responsible for confirming neighboring crops, wind and conditions at application, following all label drift and buffer requirements, and preventing off-target movement.';
+const driftKey = () => `<p class="small" style="margin:6px 0 0"><span style="color:${DCOL.red}">■</span> Sensitive · <span style="color:${DCOL.yellow}">■</span> Caution, may be sensitive · <span style="color:${DCOL.green}">■</span> Not sensitive. Sides with no color have no rating.</p>`;
+// Table of neighbors with their drift rating for a mix.
+function driftTable(nb, items, notes) {
+  const l = nbSorted(nb.filter(x => x.crop)); if (!l.length) return '';
+  return `<table><thead><tr><th>Side</th><th>Crop / land use</th>${items ? '<th>Drift check</th>' : ''}${notes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${l.map(x => { const d = items ? driftFor(items, x.crop) : null;
+    return `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${items ? `<td>${d ? `<b style="color:${d.lvl === 'yellow' ? '#9a7a00' : DCOL[d.lvl]}">● ${DWORD[d.lvl]}</b> <span class="small">— ${esc(d.why.join('; '))}</span>` : '<span class="small muted">Not rated</span>'}</td>` : ''}${notes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
+}
+// Uses meant for before or after the crop, where a trait doesn't matter.
+const NOT_POST = /burndown|preplant|pre-plant|preharvest|pre-harvest|post-harvest|postharvest|fallow|pre-emerg|\bpre\b/i;
+function traitWarn(it, fl, yr) {
+  const p = itemProd(it), tol = p.tolTraits || []; if (!tol.length || NOT_POST.test(it.use || '')) return [];
+  return fl.filter(f => { const t = traitsOf(f, yr); return t.length && !t.some(x => tol.includes(x)) && !t.some(x => (it.use || '').toLowerCase().includes(x.toLowerCase())); })
+    .map(f => `Possible concern: ${f.name} is ${traitsOf(f, yr).join(', ')}, and ${p.name} is marked safe over the top only for ${tol.join(', ')}. Check this is a labeled use for this field.`);
+}
+// Picks the label use that fits the field's traits (Roundup Ready field → the Roundup Ready row).
+function pickUse(p, crop, traits) {
+  const l = usesFor(p, crop); if (l.length < 2 || !traits?.length) return l[0]?.id;
+  const lc = traits.map(t => t.toLowerCase());
+  return (l.find(u => u.use && lc.some(t => t.includes(u.use.toLowerCase()) || u.use.toLowerCase().includes(t))) || l.find(u => !NOT_POST.test(u.use || '')) || l[0]).id;
+}
+// A map of fields with their neighbors, sides colored for drift (for printed recommendations).
+function driftMap(fl, yr, items) {
+  const polys = fl.flatMap(f => geomOf(f)), nbs = fl.map(f => [f, nbForField(f, yr)]);
+  const labels = nbs.flatMap(([, nb]) => nb.map(x => { const d = driftFor(items, x.crop); return { lat: x.lat, lng: x.lng, text: x.crop, color: d ? DCOL[d.lvl] : '' }; }));
+  const lines = nbs.flatMap(([f, nb]) => driftEdges(f, nb, items));
+  if (!polys.length && !labels.length) return '';
+  return Geo.svg(polys, [], [], labels, { imagery: true, lines })?.html || '';
+}
 
 /* ---------- field conditions: soil, crop and cover crop ---------- */
 const RATING = ['Excellent', 'Good', 'Fair', 'Poor', 'Very poor'];
@@ -955,11 +1042,11 @@ function reportBody(v, img = id => '', liveMap = false) {
   const f = fields.get(v.fieldId) || {}, obs = (v.obs || []).filter(o => o.issue || o.meas), pins = v.pins || [];
   // The field map: boundary, trouble spots and the crops around it. Comments on neighbors stay internal (staff, in the app).
   const nb = nbList(v), staffLive = liveMap && staff(), nbShow = nbSorted(nb.filter(x => x.crop || (staffLive && x.note))), nbNotes = staffLive && nb.some(x => x.note);
-  const polys = geomOf(f), labels = nb.filter(x => x.lat != null && x.crop).map(x => ({ lat: x.lat, lng: x.lng, text: x.crop }));
-  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels, { imagery: true })?.html || '' : '';
+  const its = v.mix?.items?.length ? v.mix.items : null, polys = geomOf(f), labels = nb.filter(x => x.lat != null && x.crop).map(x => { const d = its ? driftFor(its, x.crop) : null; return { lat: x.lat, lng: x.lng, text: x.crop, color: d ? DCOL[d.lvl] : '' }; });
+  const hasMap = !!(polys.length || pins.length || labels.length), svgHtml = hasMap ? Geo.svg(polys, pins, [], labels, { imagery: true, lines: its ? driftEdges(f, nb, its) : [] })?.html || '' : '';
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
-  <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
+  <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}${traitTag(f, yearOf(v.date))}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
     ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Weather</dt><dd>${esc(v.cond || '—')}</dd></div>
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
   ${condRows(v).length ? `<h3 style="font-size:22px;margin:10px 0 6px">Field conditions</h3><table><tbody>${condRows(v).map(([t, l]) => `<tr><th style="width:120px">${t}</th><td>${esc(l)}</td></tr>`).join('')}</tbody></table>` : ''}
@@ -967,10 +1054,10 @@ function reportBody(v, img = id => '', liveMap = false) {
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
   ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div><div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
   ${pins.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Trouble spots</h3><table><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
-  ${nbShow.length ? `<div class="${labels.length ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
-  <table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
+  ${nbShow.length ? `<div class="${labels.length && !its ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
+  ${its ? driftTable(nbShow, its, nbNotes) : `<table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>`}${its ? driftKey() : ''}</div>` : ''}
   ${v.rec || v.mix?.items?.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${v.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(v.rec)}</p>` : ''}
-  ${v.mix?.items?.length ? reportMixTable(v, f) : ''}` : ''}
+  ${v.mix?.items?.length ? reportMixTable(v, f) + `<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>` : ''}` : ''}
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
 function report() {
@@ -980,7 +1067,9 @@ function report() {
     const f = fields.get(v.fieldId) || {}, m = M.makeMap(el); maps.push(m);
     const polys = geomOf(f), pins = v.pins || [], b = pins.map(p => [p.lat, p.lng]), S = staff();
     if (polys.length) { L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .06, interactive: false }).addTo(m); b.push(...M.toLL(polys).flat(2)); }
-    nbList(v).filter(x => x.lat != null && (x.crop || (S && x.note))).forEach(x => { L.marker([x.lat, x.lng], { icon: nbIcon(x, S), interactive: false, keyboard: false }).addTo(m); b.push([x.lat, x.lng]); });
+    const its = v.mix?.items?.length ? v.mix.items : null;
+    if (its) driftEdges(f, nbList(v), its).forEach(e => L.polyline(e.pts.map(([x, y]) => [y, x]), { color: e.color, weight: 7, opacity: .95, interactive: false }).addTo(m));
+    nbList(v).filter(x => x.lat != null && (x.crop || (S && x.note))).forEach(x => { L.marker([x.lat, x.lng], { icon: nbIcon(x, S, false, its && x.crop ? driftFor(its, x.crop)?.lvl : ''), interactive: false, keyboard: false }).addTo(m); b.push([x.lat, x.lng]); });
     pins.forEach(p => L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n) }).bindTooltip(esc(p.label || 'Spot ' + p.n)).addTo(m));
     m.fitBounds(b, { padding: [24, 24], maxZoom: 18 });
   };
@@ -1034,6 +1123,27 @@ function sendBox(v) {
     <div class="row">${pend && !v.rec && !v.mix ? `<button class="btn sm" data-act="recForVisit" data-id="${esc(v.id)}">Add recommendation</button>` : ''}<button class="btn sm go" data-act="sendRep" data-id="${esc(v.id)}">${pend ? 'Approve & send to grower' : 'Send to grower'}</button>${pend ? `<button class="btn sm" data-act="approveOnly" data-id="${esc(v.id)}">Approve, don't send</button>` : ''}</div></div>`);
 }
 
+/* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
+const BD_FIRST = '2027';  // fields never driven are due this spring
+const bdOf = f => ({ last: f.bdrv?.last || '', every: +(f.bdrv?.every || 4) });
+const bdDue = f => { const b = bdOf(f); return b.last ? String(+b.last.slice(0, 4) + b.every) : BD_FIRST; };
+// The spring we're planning for: this year until June, then next year.
+const nextSpring = () => String(+today().slice(0, 4) + (+today().slice(5, 7) > 6 ? 1 : 0));
+function markDriven(fid, date) { const f = fields.get(fid); if (f) put('fields', { ...f, bdrv: { ...(f.bdrv || {}), last: date || today() } }); }
+function bdBox(f) {
+  const b = bdOf(f), due = bdDue(f), now = due <= nextSpring(), boss = isBoss();
+  return `<div class="sec"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0 0 4px">Boundary drive</h2>
+    <p class="small" style="margin:0">${b.last ? `Last driven ${fmt(b.last)}` : 'Not driven yet'} · ${now ? `<b style="color:#9a6a00">due spring ${due}</b>` : `next due spring ${due}`}</p></div>
+    ${boss ? `<div class="row"><label class="small" style="margin:0;color:inherit">Redrive every <select class="bd-every" data-id="${esc(f.id)}" style="width:auto;display:inline-block">${[3, 4, 5].map(n => `<option value="${n}" ${n === b.every ? 'selected' : ''}>${n} years</option>`).join('')}</select></label><button class="btn sm" data-act="bdDone" data-id="${esc(f.id)}">Mark driven today</button></div>` : ''}</div>
+    <p class="small muted" style="margin:6px 0 0">Saving a boundary with <b>Record drive</b> marks it driven automatically.</p></div>`;
+}
+function bdList() {
+  const sp = nextSpring(), l = [...fields.values()].filter(f => isCurrent(f) && bdDue(f) <= sp).sort((a, b) => ((a.grower || '') + (a.farm || '') + a.name).localeCompare((b.grower || '') + (b.farm || '') + b.name));
+  if (!l.length) return '';
+  return `<h2 style="font-size:24px;margin:22px 0 8px">Boundaries to drive · spring ${sp} <span class="small muted" style="font-weight:500">${l.length} field${l.length === 1 ? '' : 's'}</span></h2>
+  <div class="list">${l.map(f => { const b = bdOf(f), c = locOf(f); return `<div class="item" style="cursor:default"><div><h3><a href="#" data-act="field" data-id="${esc(f.id)}">${esc(f.name)}</a></h3><div class="small muted">${esc([f.grower, f.farm, f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</div>
+    <div class="small">${b.last ? `Last driven ${fmt(b.last)} · every ${b.every} years` : 'Never driven'}</div></div><div class="row">${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}${isBoss() ? `<button class="btn sm" data-act="bdDone" data-id="${esc(f.id)}">Mark driven</button>` : ''}</div></div>`; }).join('')}</div>`;
+}
 /* ---------- Follow-ups ---------- */
 /* ---------- Reports: every scouting report in one list ---------- */
 const rf = { q: '', grower: '', status: '', year: '' };
@@ -1079,7 +1189,7 @@ function follow() {
   <div class="list">${vs.map(v => { const od = v.followUp < t, due = v.followUp === t, f = fields.get(v.fieldId) || {};
     return `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(fname(v.fieldId))}</h3><div class="small muted">${esc(f.grower || '')} · last visit ${fmt(v.date)}${v.stage ? ' at ' + esc(v.stage) : ''}</div>
     <div class="small">${(v.obs || []).filter(o => o.issue).map(o => esc(o.issue)).join(', ') || 'Re-scout'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'} to re-check` : ''}</div></div>
-    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>`;
+    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>${staff() ? bdList() : ''}`;
 }
 
 /* ---------- Products and tank mixes ---------- */
@@ -1117,25 +1227,28 @@ function productForm() {
   const p = view.id ? products.get(view.id) || {} : view.copy ? { ...products.get(view.copy), id: undefined, name: (products.get(view.copy)?.name || '') + ' (copy)' } : {};
   const inp = (k, l, x = '', t = 'text') => `<div><label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(p[k] ?? '')}" ${x}></div>`;
   return `<div class="title"><h2>${view.id ? 'Edit product' : 'New product'}</h2></div>
-  <form id="pform" class="sec">
-  <div class="mixbox" style="margin-top:0"><b>Start from EPA's records</b> <span class="small muted">— type part of the product name and search, or enter the EPA Reg. No. below and tap Fill from EPA. Blank boxes get filled; anything you've typed stays.</span>
+  <form id="pform" class="sec ${p.type === 'Adjuvant' ? 'adj' : ''}">
+  <p class="small muted adjonly" style="margin:0 0 10px">Adjuvant: just the basics. Change Type to add a pesticide with full label details.</p>
+  <div class="mixbox pest" style="margin-top:0"><b>Start from EPA's records</b> <span class="small muted">— type part of the product name and search, or enter the EPA Reg. No. below and tap Fill from EPA. Blank boxes get filled; anything you've typed stays.</span>
     <div class="row" style="margin-top:8px"><input id="epaQ" placeholder="Product name, e.g. Liberty" style="flex:1 1 220px" aria-label="Search EPA by product name"><button type="button" class="btn sm" data-act="epaSearch">Search EPA</button></div>
     <div id="epaStat" class="small" style="margin-top:6px"></div><div id="epaRes" class="list" style="margin-top:6px"></div></div>
   <div class="grid">
     ${inp('name', 'Product name', 'required placeholder="e.g. Liberty 280 SL"')}
     <div><label for="p_type">Type</label><select id="p_type">${PTYPES.map(t => `<option ${t === p.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
     ${inp('maker', 'Company')}
-    <div><label for="p_epa">EPA Reg. No.</label><div class="row" style="flex-wrap:nowrap"><input id="p_epa" value="${esc(p.epa || '')}" placeholder="e.g. 264-829"><button type="button" class="btn sm" data-act="epaFill" style="white-space:nowrap">Fill from EPA</button></div></div>
-    ${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}
-    ${inp('group', 'Group number (WSSA/HRAC, IRAC or FRAC)', 'placeholder="e.g. 14, or 2 + 15"')}
-    <div><label for="p_aiConc">Active ingredient concentration</label><div class="row" style="flex-wrap:nowrap"><input id="p_aiConc" inputmode="decimal" value="${esc(p.aiConc || '')}" placeholder="e.g. 2.34" style="flex:1 1 90px"><select id="p_aiUnit" style="width:auto" aria-label="Concentration unit"><option value="lbgal" ${p.aiUnit !== 'pct' ? 'selected' : ''}>lb a.i./gal (liquid)</option><option value="pct" ${p.aiUnit === 'pct' ? 'selected' : ''}>% a.i. (dry)</option></select></div><div class="small muted">Lets you write rates as lb a.i./ac. On the label, e.g. "2.34 lb per gallon".</div></div>
+    <div class="adjonly"><label for="p_adjKind">Kind of adjuvant</label><select id="p_adjKind">${['', ...ADJ_KINDS].map(t => `<option ${t === (p.adjKind || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="pest"><label for="p_epa">EPA Reg. No.</label><div class="row" style="flex-wrap:nowrap"><input id="p_epa" value="${esc(p.epa || '')}" placeholder="e.g. 264-829"><button type="button" class="btn sm" data-act="epaFill" style="white-space:nowrap">Fill from EPA</button></div></div>
+    <div class="pest">${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}</div><div class="pest">${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}</div>
+    <div class="pest">${inp('group', 'Group number (WSSA/HRAC, IRAC or FRAC)', 'placeholder="e.g. 14, or 2 + 15"')}</div>
+    <div class="pest"><label for="p_aiConc">Active ingredient concentration</label><div class="row" style="flex-wrap:nowrap"><input id="p_aiConc" inputmode="decimal" value="${esc(p.aiConc || '')}" placeholder="e.g. 2.34" style="flex:1 1 90px"><select id="p_aiUnit" style="width:auto" aria-label="Concentration unit"><option value="lbgal" ${p.aiUnit !== 'pct' ? 'selected' : ''}>lb a.i./gal (liquid)</option><option value="pct" ${p.aiUnit === 'pct' ? 'selected' : ''}>% a.i. (dry)</option></select></div><div class="small muted">Lets you write rates as lb a.i./ac. On the label, e.g. "2.34 lb per gallon".</div></div>
     <div><label for="p_unit">Rate unit (per acre)</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
-    ${inp('rei', 'REI (hours)', 'inputmode="numeric"')}
-    <div><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
-    ${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}
+    ${['rate', 'rateMin', 'rateMax'].map((k, n) => `<div class="adjonly"><label for="p_a${k}">${['Usual rate', 'Label lowest', 'Label highest'][n]}</label><input id="p_a${k}" inputmode="decimal" value="${esc(usesOf(p).find(u => !u.crop)?.[k] || usesOf(p)[0]?.[k] || '')}"></div>`).join('')}
+    <div class="pest">${inp('rei', 'REI (hours)', 'inputmode="numeric"')}</div>
+    <div class="pest"><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
+    <div class="pest">${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}</div>
     ${inp('labelUrl', 'Label link (PDF)', 'placeholder="https://…"', 'url')}${inp('sdsUrl', 'SDS link', 'placeholder="https://…"', 'url')}
   </div>
-  <h3 style="font-size:20px;margin:16px 0 4px">Label uses and rates</h3>
+  <div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Label uses and rates</h3>
   <p class="small muted" style="margin:0 0 6px">One row per use on the label. Add a second row for the same crop when the label differs by use, e.g. corn · grain and corn · silage, soybean · conventional and soybean · Roundup Ready, or corn · sweet corn. "Any other crop" covers crops without a row. Rates are per acre, in the unit above. Tap <b>More</b> for season max, PHI, retreat interval and timing; leave anything blank that doesn't apply.</p>
   <div id="useList">${(usesOf(p).length ? usesOf(p) : [{}]).map(useRow).join('')}</div>
   <datalist id="useNames">${USE_NAMES.map(n => `<option value="${n}">`).join('')}</datalist>
@@ -1146,16 +1259,22 @@ function productForm() {
     ${inp('water', 'Suggested water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 15"')}${inp('waterMin', 'Label minimum water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 10 by ground"')}
     <div style="grid-column:1/-1"><label for="p_nozzle">Nozzle / droplet size</label><input id="p_nozzle" value="${esc(p.nozzle || '')}" placeholder="e.g. Medium to coarse droplets; flat-fan or air-induction, 40–60 psi"></div>
   </div>
-  <h3 style="font-size:20px;margin:16px 0 4px">Suggested adjuvants</h3>
+  <h3 style="font-size:20px;margin:16px 0 4px">Traits and drift</h3>
+  <p class="small muted" style="margin:0 0 6px">Traits that are safe for this product over the top. A recommendation on a field without one of them is flagged as a possible concern (burndown, preplant and preharvest uses aren't flagged).</p>
+  <div class="row">${TRAITS.filter(t => t !== 'Conventional').map(t => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 10px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="p-tol" value="${t}" ${(p.tolTraits || []).includes(t) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
+  <p class="small muted" style="margin:10px 0 6px">How each neighboring crop or land use handles drift from this product. Sides of the field map on recommendations are colored to match: red sensitive, yellow caution, green not sensitive. A sensitive crop with one of the safe traits above shows green; with no trait recorded it shows yellow.</p>
+  <div class="driftgrid">${Object.entries(driftSites()).map(([k, l]) => `<label class="dsite"><span>${esc(l)}</span><select class="p-drift" data-site="${k}" aria-label="${esc(l)} drift"><option value="">—</option>${Object.entries(DRIFT).map(([v, t]) => `<option value="${v}" ${p.drift?.[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
+  </div>
+  <div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Suggested adjuvants</h3>
   <p class="small muted" style="margin:0 0 6px">Adjuvants the label calls for or you like with this product. They show as quick-add buttons in tank mixes and recommendations; nothing is added on its own.</p>
   ${[0, 1, 2].map(n => { const a = p.adjuvants?.[n] || {}, al = productList().filter(x => x.id !== p.id).sort((x, y) => (y.type === 'Adjuvant') - (x.type === 'Adjuvant')); return `<div class="mixrow adjrow"><select class="ad-prod" aria-label="Adjuvant ${n + 1}"><option value="">${al.length ? 'Pick an adjuvant…' : 'Add adjuvants to your library first'}</option>${al.map(x => `<option value="${esc(x.id)}" ${x.id === a.productId ? 'selected' : ''}>${esc(x.name)}${x.type ? ' · ' + esc(x.type) : ''}</option>`).join('')}</select><input class="ad-rate" inputmode="decimal" value="${esc(a.rate || '')}" placeholder="Rate" aria-label="Rate"><select class="ad-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (a.unit || '% v/v') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span><input class="ad-note" value="${esc(a.note || '')}" placeholder="Note, e.g. required by label" aria-label="Note"></div>`; }).join('')}
-  <h3 style="font-size:20px;margin:16px 0 4px">Rotation restrictions</h3>
-  <p class="small muted" style="margin:0 0 6px">Months from application until each crop can be planted, from the label. Leave blank for no restriction. Fields this is applied to get a rotation note, and the Crop plan flags conflicts.</p>
-  <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Months</th><th>Note (e.g. bioassay, field corn only)</th></tr></thead><tbody>
-  ${Object.keys(CROPS).filter(k => k !== 'other').map(k => { const r = p.rotation?.[k] || {}; return `<tr><td><b>${esc(cropLabel(k))}</b></td><td><input class="rot-m" data-crop="${k}" inputmode="decimal" value="${esc(r.months || '')}" aria-label="${esc(cropLabel(k))} months"></td><td><input class="rot-n" data-crop="${k}" value="${esc(r.note || '')}" aria-label="${esc(cropLabel(k))} note"></td></tr>`; }).join('')}
+  </div><div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Rotation restrictions</h3>
+  <p class="small muted" style="margin:0 0 6px">Time from application until each crop can be planted, in months or days as the label gives it. Leave blank for no restriction. Fields this is applied to get a rotation note, and the Crop plan flags conflicts.</p>
+  <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Interval</th><th>Note (e.g. bioassay, field corn only)</th></tr></thead><tbody>
+  ${Object.keys(CROPS).filter(k => k !== 'other').map(k => { const r = p.rotation?.[k] || {}; return `<tr><td><b>${esc(cropLabel(k))}</b></td><td><input class="rot-m" data-crop="${k}" inputmode="decimal" value="${esc(r.months || '')}" aria-label="${esc(cropLabel(k))} interval" style="width:80px;display:inline-block"> <select class="rot-u" data-crop="${k}" style="width:auto;display:inline-block" aria-label="${esc(cropLabel(k))} months or days"><option value="">months</option><option value="days" ${r.unit === 'days' ? 'selected' : ''}>days</option></select></td><td><input class="rot-n" data-crop="${k}" value="${esc(r.note || '')}" aria-label="${esc(cropLabel(k))} note"></td></tr>`; }).join('')}
   </tbody></table></div>
-  <div style="margin-top:8px"><label for="p_rotOther">Other crops</label><input id="p_rotOther" value="${esc(p.rotation?.other || '')}" placeholder="e.g. canola 18 months; dry beans 10 months; potatoes 18 months"></div>
-  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label>
+  <div style="margin-top:8px"><label for="p_rotOther">Other crops</label><input id="p_rotOther" value="${esc(p.rotation?.other || '')}" placeholder="e.g. canola 18 months; dry beans 10 months; potatoes 18 months"></div></div>
+  <div class="pest">  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label></div>
   <div style="margin-top:12px"><label for="p_notes">Notes</label><textarea id="p_notes" placeholder="Mixing order, adjuvant requirements, rotation restrictions…">${esc(p.notes || '')}</textarea></div>
   <p class="small muted">Find the label: ${p.epa ? `<a href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA, by reg. no. ↗</a> · ` : ''}${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')}</p>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save product</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn" type="button" data-act="dupProduct" data-id="${esc(view.id)}">Duplicate</button>` : ''}${view.id ? `<button class="btn warn" type="button" data-act="delProduct" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'P' + view.id ? 'Tap again to delete' : 'Delete product'}</button>` : ''}</div></form>`;
@@ -1205,13 +1324,15 @@ async function epaSearch() {
 function saveProduct() {
   const v = k => document.getElementById('p_' + k)?.value.trim() || '';
   const o = { ...(view.id ? products.get(view.id) : { id: uid(), created: today() }), updated: new Date().toISOString(), rup: document.getElementById('p_rup').checked };
-  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes', 'water', 'waterMin', 'nozzle'].forEach(k => o[k] = v(k));
+  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes', 'water', 'waterMin', 'nozzle', 'adjKind'].forEach(k => o[k] = v(k));
+  o.tolTraits = [...document.querySelectorAll('.p-tol:checked')].map(c => c.value);
+  o.drift = Object.fromEntries([...document.querySelectorAll('.p-drift')].filter(x => x.value).map(x => [x.dataset.site, x.value]));
   o.adjuvants = [...document.querySelectorAll('.adjrow')].map(r => ({ productId: r.querySelector('.ad-prod').value, rate: r.querySelector('.ad-rate').value.trim(), unit: r.querySelector('.ad-unit').value, note: r.querySelector('.ad-note').value.trim() })).filter(a => a.productId);
   // Label uses (crop + use, rates, limits). The first row per crop and the "any other crop" row are also kept in the older layout.
-  o.uses = readUses();
+  o.uses = o.type === 'Adjuvant' ? [{ id: usesOf(view.id ? products.get(view.id) : {}).find(u => !u.crop)?.id || 'c-', crop: '', use: '', ...Object.fromEntries(['rate', 'rateMin', 'rateMax'].map(k => [k, v('a' + k)]).filter(([, x]) => x)) }].filter(u => u.rate || u.rateMin || u.rateMax) : readUses();
   ['rate', 'rateMin', 'rateMax', 'phi'].forEach(f => o[f] = o.uses.find(u => !u.crop)?.[f] || '');
   o.cropRates = {}; o.uses.forEach(u => { if (u.crop && !o.cropRates[u.crop]) o.cropRates[u.crop] = Object.fromEntries(['rate', 'rateMin', 'rateMax', 'phi'].map(f => [f, u[f] || '']).filter(([, x]) => x)); });
-  o.rotation = Object.fromEntries(Object.keys(CROPS).filter(k => k !== 'other').map(k => [k, { months: document.querySelector(`.rot-m[data-crop="${k}"]`)?.value.trim() || '', note: document.querySelector(`.rot-n[data-crop="${k}"]`)?.value.trim() || '' }]).filter(([, r]) => r.months || r.note));
+  o.rotation = Object.fromEntries(Object.keys(CROPS).filter(k => k !== 'other').map(k => [k, { months: document.querySelector(`.rot-m[data-crop="${k}"]`)?.value.trim() || '', ...(document.querySelector(`.rot-u[data-crop="${k}"]`)?.value === 'days' ? { unit: 'days' } : {}), note: document.querySelector(`.rot-n[data-crop="${k}"]`)?.value.trim() || '' }]).filter(([, r]) => r.months || r.note));
   if (v('rotOther')) o.rotation.other = v('rotOther');
   if (!o.crops && Object.keys(o.cropRates).length) o.crops = Object.keys(o.cropRates).map(cropLabel).join(', ').toLowerCase();
   const bad = o.uses.find(u => [u.rate, u.rateMin, u.rateMax, u.maxSeason].some(x => x && num(x) == null)); if (bad) { toast(`Check the numbers for ${useLabel(bad)}`); return; }
@@ -1222,7 +1343,7 @@ function saveProduct() {
 let xdraft = null;
 const mixREI = m => Math.max(0, ...(m.items || []).map(i => num(products.get(i.productId)?.rei ?? i.rei) || 0)) || 0;
 /* ---------- Label uses: a crop plus a use (Roundup Ready, silage, sweet corn…), each with its own rates and limits ---------- */
-const USE_NAMES = ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist', 'Xtend', 'Clearfield', 'Grain', 'Silage', 'Sweet corn', 'Popcorn', 'Seed production', 'Burndown', 'Preharvest', 'Fallow'];
+const USE_NAMES = ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist', 'Xtend', 'Clearfield', 'Grain', 'Silage', 'Sweet corn', 'Popcorn', 'Seed production', 'Burndown', 'Preplant', 'Preharvest', 'Post-harvest', 'Fallow'];
 const USE_MORE = [['maxSeason', 'Max per season (rate unit/ac)', 'decimal', 'e.g. 64'], ['maxApps', 'Max applications per season', 'numeric', 'e.g. 2'], ['phi', 'PHI (pre-harvest interval)', '', 'e.g. 60 days'], ['retreat', 'Minimum retreat interval (days)', 'numeric', 'e.g. 14'], ['timing', 'Application timing (crop stages)', '', 'e.g. VE to V5 or 30 in, whichever first'], ['note', 'Note', '', 'e.g. not for seed corn']];
 // A product's uses; older products (rates by crop) are read the same way.
 function usesOf(p) {
@@ -1368,7 +1489,7 @@ function groupsLine(items) { const by = {}; items.forEach(i => { const g = grpOf
 function adjSuggest(items) { const have = new Set(items.map(i => i.productId)), out = []; items.forEach(i => (products.get(i.productId)?.adjuvants || []).forEach(a => { if (a.productId && !have.has(a.productId) && products.get(a.productId)) { have.add(a.productId); out.push({ ...a, for: products.get(i.productId)?.name }); } })); return out; }
 const adjBtns = (items, act) => { const l = adjSuggest(items); return l.length ? `<div class="row" style="margin-top:6px"><span class="small muted">Suggested adjuvants:</span>${l.map(a => `<button type="button" class="btn sm" data-act="${act}" data-id="${esc(a.productId)}|${esc(a.rate || '')}|${esc(a.unit || '')}" title="Suggested with ${esc(a.for || '')}${a.note ? ' — ' + esc(a.note) : ''}">+ ${esc(products.get(a.productId).name)}${a.rate ? ` ${esc(a.rate)} ${esc(a.unit || '')}` : ''}</button>`).join('')}</div>` : ''; };
 // A copy of a library product for a visit or recommendation, as it stands today.
-function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', rup: !!p.rup, ...useBits(R) }; }
+function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', rup: !!p.rup, ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolTraits?.length ? { tolTraits: p.tolTraits } : {}), ...(p.drift && Object.keys(p.drift).length ? { drift: p.drift } : {}), ...useBits(R) }; }
 // The chosen label use and its limits, copied into a recommendation.
 const useBits = R => ({ useId: R.useId || '', use: R.n > 1 || R.use ? R.useLabel : '', phi: R.phi || '', maxSeason: R.maxSeason || '', maxApps: R.maxApps || '', retreat: R.retreat || '', timing: R.timing || '' });
 // Reads the editable parts of a recommendation's tank mix: rates, water, nozzles.
@@ -1390,6 +1511,8 @@ const nozzleHint = items => [...new Set(items.map(i => products.get(i.productId)
 const APPLES = [[0, 'Water conditioner (AMS)'], [1, 'Water-soluble packets (PVA)'], [2, 'Soluble powders (SG, SP)'], [3, 'Dry: WG, DF, WP'], [4, 'Liquid flowables / suspensions (SC, F, ME)'], [5, 'Emulsifiables (EC, EW, OD)'], [6, 'Solutions (SL)'], [7, 'Adjuvants / surfactants / oils'], [8, 'Fertilizer / micronutrients']];
 function mixStep(i) {
   const p = products.get(i.productId) || {}, f = ` ${(i.form || p.form || '').toUpperCase()} `, n = `${i.name || p.name || ''}`.toUpperCase(), t = (i.type || p.type || '').toLowerCase();
+  const ak = i.adjKind || p.adjKind || '';
+  if (/AMS|water cond|Compatibility|Defoamer|Buffer/.test(ak)) return /Compatibility|Defoamer/.test(ak) ? -0.5 : 0;
   if (/\bAMS\b|AMMONIUM SULFATE|WATER CONDITION/.test(n) && !/SURFACTANT|NIS\b|COMPLETE/.test(n)) return 0;
   if (t === 'fertilizer') return 8;
   if (/\b(WSP|WSB)\b|SOLUBLE PACKET|WATER.SOLUBLE BAG|PVA/.test(f)) return 1;
@@ -1401,6 +1524,7 @@ function mixStep(i) {
   if (t === 'adjuvant') return 7;
   return 6.5;  // formulation not filled in: after the herbicides it's most likely to be, before adjuvants
 }
+const ADJ_KINDS = ['Nonionic surfactant (NIS)', 'Crop oil concentrate (COC)', 'Methylated seed oil (MSO)', 'High surfactant oil (HSOC)', 'AMS / water conditioner', 'Drift reduction', 'Deposition aid', 'Compatibility agent', 'Defoamer', 'Buffer / acidifier', 'Sticker / spreader', 'Other'];
 const applesSort = items => items.map((x, k) => [x, k]).sort((a, b) => mixStep(a[0]) - mixStep(b[0]) || a[1] - b[1]).map(([x]) => x);
 const stepLabel = i => { const s = mixStep(i), g = grpOf(i); return (g ? `Group ${g} · ` : '') + (s === 6.5 ? 'Formulation not set' : APPLES.find(a => a[0] === s)[1]); };
 const mixWording = m => m.recText || `Apply ${m.name}: ${applesSort(m.items).map(i => `${i.name} at ${i.rate} ${i.unit === '% v/v' ? '% v/v' : i.unit + '/ac'}`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
@@ -1414,28 +1538,36 @@ function mixOptions(crop, f) {
   return grp(`For ${where || 'this farm'} — ${cropLabel(crop) || 'this crop'}`, mine) + grp(`For ${cropLabel(crop) || 'this crop'}`, gen) + grp('Other mixes', rest);
 }
 // Copies the mix into the visit as it stands today, so later library edits don't change past recommendations.
-function useMix(id, target, crop) {
+function useMix(id, target, crop, traits) {
   const d = target || draft;
   const m = mixes.get(id); if (!m) return;
-  const items = (m.items || []).map(i => snapItem(i, crop));
+  const items = (m.items || []).map(i => snapItem(i, crop, pickUse(products.get(i.productId), crop, traits)));
   const old = d.mix; d.mix = { mixId: m.id, name: m.name, carrier: m.carrier || '', nozzle: m.nozzle || nozzleHint(m.items || []), target: m.target || '', crop: crop || '', items: applesSort(items) };
   const w = mixWording(d.mix), cur = (document.getElementById('v_rec')?.value || d.rec || '').trim();
   d.rec = !cur || (old && cur === mixWording(old)) ? w : cur + '\n\n' + w;
   toast(`${m.name} added to the recommendation`);
 }
 const mixTotals = (it, acres) => { const r = num(it.rate), a = num(acres); if (r == null || !a || it.unit === '% v/v') return ''; const [n, u] = bigUnit(r * a, it.unit); return `${fmtN(n)} ${u}`; };
+// In the recommendation form: neighbors flagged red or yellow for this mix.
+function driftBox(fl, items, nbOf) {
+  const rows = fl.flatMap(f => nbSorted(nbOf(f)).map(x => ({ f, x, d: driftFor(items, x.crop) })).filter(r => r.d && r.d.lvl !== 'green'));
+  const rated = fl.some(f => nbOf(f).some(x => driftFor(items, x.crop)));
+  if (!rows.length) return rated ? `<p class="small" style="margin:6px 0 0;color:#227a35">✓ Drift check: no sensitive neighbors marked.</p>` : '';
+  return `<div class="small" style="margin-top:6px"><b>Drift check:</b>${rows.map(r => `<div style="color:${r.d.lvl === 'red' ? DCOL.red : '#9a7a00'}">● ${fl.length > 1 ? esc(r.f.name) + ', ' : ''}${dirName(r.x.dir)} · ${esc(r.x.crop)}: ${esc(r.d.why.join('; '))}</div>`).join('')}</div>`;
+}
 function visitMixTable(d, f, ctx = {}) {
   const m = d.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), fl = ctx.fl || [], date = ctx.date || today(), skipOf = ctx.skipOf || (() => '');
   const ww = waterWarn(m.items, m.carrier), nh = nozzleHint(m.items);
   return `<div class="mixbox"><div class="row" style="justify-content:space-between"><b>Tank mix: ${esc(m.name)}</b><button type="button" class="btn sm warn" data-act="vMixClear">Remove mix</button></div>
   <div class="scroll"><table><thead><tr><th>Product</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>For ${esc(ac)} ac</th>` : ''}<th></th></tr></thead><tbody>${m.items.map((i, k) => {
-    const pr = products.get(i.productId), ul = usesFor(pr, m.crop), w = rangeWarn(pr, i.rate, m.crop, i.useId), L = fl.length ? limitNotes(i, fl, date, skipOf) : { warn: [], info: [] };
+    const pr = products.get(i.productId), ul = usesFor(pr, m.crop), w = rangeWarn(pr, i.rate, m.crop, i.useId), L = fl.length ? limitNotes(i, fl, date, skipOf) : { warn: [], info: [] }, tw = traitWarn(i, fl, yearOf(date));
     return `<tr><td><b>${k + 1}. ${esc(i.name)}</b>${i.rup ? ' <span class="pill p-treat">RUP</span>' : ''}<div class="small muted">${esc(stepLabel(i))}</div>
     ${ul.length > 1 ? `<select class="vm-use" data-i="${k}" aria-label="${esc(i.name)} label use" style="margin-top:4px;padding:4px 6px">${ul.map(u => `<option value="${esc(u.id)}" ${u.id === i.useId ? 'selected' : ''}>${esc(useLabel(u))}</option>`).join('')}</select>` : ''}
     ${[i.timing ? 'Timing: ' + i.timing : '', i.phi ? 'PHI ' + i.phi : '', i.retreat ? `retreat ${i.retreat} days` : '', i.maxSeason ? `max ${i.maxSeason} ${i.unit}/season` : ''].filter(Boolean).length ? `<div class="small muted">${esc([i.timing ? 'Timing: ' + i.timing : '', i.phi ? 'PHI ' + i.phi : '', i.retreat ? `retreat ${i.retreat} days` : '', i.maxSeason ? `max ${i.maxSeason} ${i.unit}/season` : ''].filter(Boolean).join(' · '))}</div>` : ''}
-    ${[w, ...L.warn].filter(Boolean).map(x => `<div class="small" style="color:var(--red)">⚠ ${esc(x)}</div>`).join('')}${L.info.map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td>
+    ${[w, ...L.warn].filter(Boolean).map(x => `<div class="small" style="color:var(--red)">⚠ ${esc(x)}</div>`).join('')}${tw.map(x => `<div class="small" style="color:#9a6a00">⚠ ${esc(x)}</div>`).join('')}${L.info.map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</td>
     <td>${esc(i.epa || '—')}</td><td style="white-space:nowrap"><input class="vm-rate" data-i="${k}" value="${esc(i.rate || '')}" inputmode="decimal" style="width:80px;display:inline-block" aria-label="${esc(i.name)} rate"> ${esc(i.unit)}${aiPerUnit(prodOf(i), i.unit) ? `<div class="small">or <input class="vm-ai" data-i="${k}" value="${esc(aiOf(prodOf(i), i.rate, i.unit) != null ? r3(aiOf(prodOf(i), i.rate, i.unit)) : '')}" inputmode="decimal" style="width:70px;display:inline-block;padding:4px 6px" aria-label="${esc(i.name)} lb a.i. per acre"> lb a.i.</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac)}</td>` : ''}<td><button type="button" class="btn sm warn" data-act="vMixDel" data-id="${k}" aria-label="Remove ${esc(i.name)}">×</button></td></tr>`; }).join('')}</tbody></table></div>
   ${adjBtns(m.items, 'vAdj')}
+  ${driftBox(fl, m.items, ctx.nbOf || (x => nbForField(x, yearOf(date))))}
   <div class="grid" style="margin-top:8px"><div><label for="vm_water">Water (gal/ac)</label><input id="vm_water" inputmode="decimal" value="${esc(m.carrier || '')}"><div class="row" style="margin-top:4px">${waterBtns(m.items, 'vWater', m.carrier)}</div>${ww ? `<div class="small" style="color:var(--red)">⚠ ${esc(ww)}</div>` : ''}</div>
     <div><label for="vm_nozzle">Nozzles / droplet size</label><input id="vm_nozzle" value="${esc(m.nozzle || '')}" placeholder="${esc(nh || 'e.g. Medium to coarse droplets, flat-fan')}">${nh && nh !== m.nozzle ? `<div class="small muted">From the products: ${esc(nh)} <button type="button" class="btn sm" data-act="vNozzle">Use this</button></div>` : ''}</div></div>
   <p class="small muted" style="margin:6px 0 0">${groupsLine(m.items) ? `Groups: ${esc(groupsLine(m.items))}. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates, water and nozzles here can be changed for this recommendation only.</p></div>`;
@@ -1476,7 +1608,7 @@ function recForm() {
     <form id="rform" class="sec"><div class="grid" style="margin-bottom:10px">
       <div><label for="r_action">Status</label><select id="r_action">${Object.entries(ACT).map(([k, l]) => `<option value="${k}" ${k === d.action ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div><label for="r_follow">Re-scout / follow-up by</label><input id="r_follow" type="date" value="${esc(d.followUp || '')}"></div></div>
-      ${recBody(d, crop, num(f.acres), f, { fl: f.id ? [f] : [], date: today(), skipOf: () => 'visit:' + v.id })}
+      ${recBody(d, crop, num(f.acres), f, { fl: f.id ? [f] : [], date: today(), skipOf: () => 'visit:' + v.id, nbOf: () => nbList(v) })}
       <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="report" data-id="${esc(view.vid)}">Cancel</button></div></form>`;
   }
   const g = growerRecs.get(d.growerId), fl = g ? [...fields.values()].filter(f => f.growerId === g.id && (isCurrent(f) || d.fieldIds.includes(f.id))).sort((a, b) => ((a.farm || '') + a.name).localeCompare((b.farm || '') + b.name)) : [];
@@ -1487,7 +1619,7 @@ function recForm() {
     <div><label for="r_date">Date</label><input id="r_date" type="date" value="${esc(d.date || today())}"></div>
     <div><label for="r_applyBy">Apply by (optional)</label><input id="r_applyBy" type="date" value="${esc(d.applyBy || '')}"></div>
     <div><label for="r_title">Title (optional)</label><input id="r_title" value="${esc(d.title || '')}" placeholder="e.g. Fungicide for Cercospora"></div></div>
-  ${g ? `<label style="margin-top:12px">Fields${sel.length ? ` · ${sel.length} picked, ${fmtN(acres)} ac` : ''}</label><div class="fpick">${fl.map(f => `<label class="chk"><input type="checkbox" class="r-f" value="${esc(f.id)}" ${d.fieldIds.includes(f.id) ? 'checked' : ''}> <span><b>${esc(f.name)}</b> <span class="small muted">${esc([f.farm, cropLabel(cropOf(f, yr)), f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</span></span></label>`).join('') || '<p class="small muted">This grower has no fields yet.</p>'}</div>` : '<p class="small muted" style="margin:10px 0 0">Pick a grower to choose fields.</p>'}
+  ${g ? `<label style="margin-top:12px">Fields${sel.length ? ` · ${sel.length} picked, ${fmtN(acres)} ac` : ''}</label><div class="fpick">${fl.map(f => `<label class="chk"><input type="checkbox" class="r-f" value="${esc(f.id)}" ${d.fieldIds.includes(f.id) ? 'checked' : ''}> <span><b>${esc(f.name)}</b> <span class="small muted">${esc([f.farm, cropLabel(cropOf(f, yr)), f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</span>${traitTag(f, yr)}</span></label>`).join('') || '<p class="small muted">This grower has no fields yet.</p>'}</div>` : '<p class="small muted" style="margin:10px 0 0">Pick a grower to choose fields.</p>'}
   <div style="margin-top:12px">${recBody(d, crop, acres, sel[0], { fl: sel, date: d.applyBy || d.date || today(), skipOf: x => `rec:${d.id}:${x.id}` })}</div>
   <div style="margin-top:10px"><label for="r_notes">Internal notes (not shown to the grower)</label><textarea id="r_notes" style="min-height:50px">${esc(d.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="${view.id ? 'rec' : 'recsList'}" data-id="${esc(view.id || '')}">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delRec" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'Q' + view.id ? 'Tap again to delete' : 'Delete'}</button>` : ''}</div></form>`;
@@ -1519,9 +1651,11 @@ function recDoc(r, S) {
   <p class="muted" style="margin:0 0 14px">${esc(r.grower || growerRecs.get(r.growerId)?.name || '')} · ${fmt(r.date)}</p>
   <dl class="facts" style="margin-bottom:16px">${r.applyBy ? `<div><dt>Apply by</dt><dd>${fmt(r.applyBy)}</dd></div>` : ''}<div><dt>Total acres</dt><dd>${acres ? fmtN(acres) : '—'}</dd></div></dl>
   <h3 style="font-size:22px;margin:10px 0 6px">Field${fl.length === 1 ? '' : 's'}</h3>
-  <table><thead><tr><th>Field</th><th>Farm</th><th>Crop</th><th>Acres</th><th>Legal</th></tr></thead><tbody>${fl.map(f => `<tr><td><b>${esc(f.name)}</b></td><td>${esc(f.farm || '—')}</td><td>${esc(cropLabel(cropOf(f, yr)) || '—')}</td><td>${esc(f.acres || '—')}</td><td>${esc(legalShort(f) || '—')}</td></tr>`).join('')}</tbody></table>
+  <table><thead><tr><th>Field</th><th>Farm</th><th>Crop</th><th>Acres</th><th>Legal</th></tr></thead><tbody>${fl.map(f => `<tr><td><b>${esc(f.name)}</b></td><td>${esc(f.farm || '—')}</td><td>${esc(cropLabel(cropOf(f, yr)) || '—')}${traitTag(f, yr)}</td><td>${esc(f.acres || '—')}</td><td>${esc(legalShort(f) || '—')}</td></tr>`).join('')}</tbody></table>
   <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${r.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(r.rec)}</p>` : ''}
   ${r.mix?.items?.length ? reportMixTable({ mix: r.mix }, { acres: acres ? fmtN(acres) : '' }) : ''}
+  ${(() => { if (!r.mix?.items?.length) return ''; const its = r.mix.items, nbs = fl.map(f => [f, nbForField(f, yr)]).filter(([, nb]) => nb.length), map = driftMap(fl, yr, its);
+    return `${map ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map and neighbors</h3>${map}` : ''}${nbs.map(([f, nb]) => `<h3 style="font-size:18px;margin:12px 0 4px">Around ${esc(f.name)}</h3>${driftTable(nb, its, false)}`).join('')}${nbs.length ? driftKey() : map ? '<p class="small muted">No neighboring crops recorded yet. They come from the latest scouting visit to each field this season.</p>' : ''}<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>`; })()}
   ${S && r.notes ? `<div class="no-print" style="margin-top:14px"><h3 style="font-size:18px;margin:0 0 4px">Internal notes</h3><p style="margin:0;white-space:pre-wrap">${esc(r.notes)}</p></div>` : ''}`;
 }
 function recSendBox(r) {
@@ -2025,8 +2159,8 @@ const acts = {
     M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on');
     try { const p = await M.gps.once(); big?.setView([p.lat, p.lng], Math.max(big.getZoom(), 16)); } catch (e) { toast(M.gpsError(e)); }
   },
-  mNewField: () => { mapState.draw = 'new'; mapState.panel = null; if (view.name === 'map') render(); else go({ name: 'map' }); },
-  drawField: id => { mapState.draw = id; view = { name: 'map' }; render(); },
+  mNewField: () => { mapState.drove = false; mapState.draw = 'new'; mapState.panel = null; if (view.name === 'map') render(); else go({ name: 'map' }); },
+  drawField: id => { mapState.drove = false; mapState.draw = id; view = { name: 'map' }; render(); },
   mOffline: () => { if (!big) return; mapState.saving = { opts: offlineOptions() }; drawPanel(); },
   offGo: async i => {
     const s = mapState.saving, o = s.opts[+i]; if (!o.urls.length) { toast('Zoom in closer first'); return; }
@@ -2042,15 +2176,15 @@ const acts = {
   dPart: () => { tool.newRing('part'); toast('New part — tap its corners on the map'); }, dHole: () => { tool.newRing('hole'); toast('Cut-out — tap around the area that isn\'t farmed'); },
   dRing: i => tool.select(+i), dRingDel: i => { if (armed !== 'R' + i) { armed = 'R' + i; const b = document.querySelector(`[data-act=dRingDel][data-id="${i}"]`); if (b) b.textContent = 'Tap again'; return; } armed = null; tool.remove(+i); },
   dGps: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { const p = await M.gps.once(); tool.addPoint([p.lng, p.lat]); drawPanel(); big.panTo([p.lat, p.lng]); toast(`Point added (±${Math.round(p.acc)} m)`); } catch (e) { toast(M.gpsError(e)); } },
-  dRec: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { await M.gps.once(); tool.startRec(); drawPanel(); toast('Recording — drive the field edge. Keep this screen open.'); } catch (e) { toast(M.gpsError(e)); } },
+  dRec: async () => { M.gps.start(); mapState.locate = true; document.getElementById('m_loc')?.classList.add('on'); try { await M.gps.once(); tool.startRec(); mapState.drove = true; drawPanel(); toast('Recording — drive the field edge. Keep this screen open.'); } catch (e) { toast(M.gpsError(e)); } },
   dRecStop: () => { tool.stopRec(); drawPanel(); },
   dCancel: () => { const d = mapState.draw; mapState.draw = null; if (d && d !== 'new' && fields.has(d)) go({ name: 'field', id: d }); else render(); },
   dSave: () => {
     const { polys, orphans } = tool.build(); if (!polys.length) { toast('Add at least 3 corners'); return; }
     if (orphans) toast(`${orphans} cut-out${orphans > 1 ? 's were' : ' was'} outside the field and left off`);
-    const d = mapState.draw; mapState.draw = null;
-    if (d === 'new') go({ name: 'fieldForm', geom: polys });
-    else { setBoundary(d, polys); go({ name: 'field', id: d }); }
+    const d = mapState.draw, drove = mapState.drove; mapState.draw = null; mapState.drove = false;
+    if (d === 'new') go({ name: 'fieldForm', geom: polys, drove });
+    else { setBoundary(d, polys); if (drove) markDriven(d); go({ name: 'field', id: d }); }
   },
   /* visit */
   addObs: () => { readVisit(); draft.obs.push({ cat: 'Insect', sev: 'None' }); const crop = (cropOf(fields.get(draft.fieldId), yearOf(draft.date)) || 'other'); document.getElementById('obsList').insertAdjacentHTML('beforeend', obsRow(draft.obs.at(-1), draft.obs.length - 1, crop)); },
@@ -2117,6 +2251,7 @@ const acts = {
   xWater: w => { readMix(); xdraft.carrier = w; render(); }, xNozzle: () => { readMix(); xdraft.nozzle = nozzleHint(xdraft.items); render(); },
   vWater: w => { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft, before = mixWording(d.mix); d.mix.carrier = w; if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix); render(); },
   vNozzle: () => { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft; d.mix.nozzle = nozzleHint(d.mix.items); render(); },
+  bdDone: id => { markDriven(id); toast('Marked driven today'); render(); },
   xDel: i => { readMix(); xdraft.items.splice(+i, 1); render(); },
   vMixDel: i => { if (view.name === 'recForm') { readRec(); rdraft.mix.items.splice(+i, 1); if (!rdraft.mix.items.length) delete rdraft.mix; render(); return; } readVisit(); const before = mixWording(draft.mix); draft.mix.items.splice(+i, 1); if (!draft.mix.items.length) { if ((draft.rec || '').trim() === before) draft.rec = ''; delete draft.mix; } else if ((draft.rec || '').trim() === before) draft.rec = mixWording(draft.mix); render(); },
   vMixClear: () => { if (view.name === 'recForm') { readRec(); if (rdraft.mix && (rdraft.rec || '').trim() === mixWording(rdraft.mix)) rdraft.rec = ''; delete rdraft.mix; render(); return; } readVisit(); if (draft.mix && (draft.rec || '').trim() === mixWording(draft.mix)) draft.rec = ''; delete draft.mix; render(); },
@@ -2194,7 +2329,9 @@ app.addEventListener('change', async e => {
   if (e.target.classList.contains('m-type')) { const em = e.target.dataset.id, old = members.get(em); if (old) { const m = memberFrom(em, e.target.value, old); put('members', m); toast(`${em} is now ${m.role === 'grower' ? 'a grower account for ' + m.growerName : 'a scout'}`); render(); } }
   if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = rateFor(pr, (xdraft.crops || [])[0]).rate || ''; } render(); return; }
   if (e.target.classList.contains('vm-use')) { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft, it = d?.mix?.items[+e.target.dataset.i], pr = products.get(it?.productId); if (it && pr) { const old = rateFor(pr, d.mix.crop, it.useId), R = rateFor(pr, d.mix.crop, e.target.value), before = mixWording(d.mix); Object.assign(it, useBits(R)); if (R.rate && (!it.rate || it.rate === old.rate)) it.rate = R.rate; if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix); } render(); return; }
-  if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); useMix(e.target.value, rdraft, cropOf(f, yearOf(v ? v.date : rdraft.date || today())) || ''); } else { readVisit(); useMix(e.target.value, null, cropOf(fields.get(draft.fieldId), yearOf(draft.date)) || ''); } render(); return; }
+  if (e.target.classList.contains('bd-every')) { if (!isBoss()) return; const f = fields.get(e.target.dataset.id); put('fields', { ...f, bdrv: { ...(f.bdrv || {}), every: e.target.value } }); toast(`Redrive every ${e.target.value} years`); render(); return; }
+  if (id === 'p_type') { document.getElementById('pform')?.classList.toggle('adj', e.target.value === 'Adjuvant'); return; }
+  if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); const y = yearOf(v ? v.date : rdraft.date || today()); useMix(e.target.value, rdraft, cropOf(f, y) || '', traitsOf(f, y)); } else { readVisit(); const ff = fields.get(draft.fieldId), y = yearOf(draft.date); useMix(e.target.value, null, cropOf(ff, y) || '', traitsOf(ff, y)); } render(); return; }
   if (view.name === 'recForm' && (id === 'r_grower' || e.target.classList.contains('r-f'))) { readRec(); if (id === 'r_grower') rdraft.fieldIds = []; render(); return; }
   if (id === 'h_type') { const keep = ['year', 'date', 'details'].map(k => [k, document.getElementById('h_' + k)?.value || '']); view.htype = e.target.value; render(); keep.forEach(([k, val]) => { const x = document.getElementById('h_' + k); if (x) x.value = val; }); return; }
   if (e.target.classList.contains('ap-st') || e.target.classList.contains('ap-dt')) { if (!isBoss()) return; const k = e.target.dataset.k, isSt = e.target.classList.contains('ap-st'); setApp(k, isSt ? { status: e.target.value, ...(e.target.value && e.target.value !== 'not' && !appOf(k).date ? { date: today() } : {}) } : { date: e.target.value }); toast(isSt ? `Marked ${APST[e.target.value].toLowerCase()}` : 'Date saved'); render(); return; }
