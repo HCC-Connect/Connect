@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-28c'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-28d'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,6 +54,8 @@ function fieldColor(f, by = colorBy()) {
   if (by === 'crop') { const c = cropOf(f); return c ? { col: CROPCOL[c] || CROPCOL.other, key: 'c:' + c, label: cropLabel(c) } : { col: NOCOL, key: 'c:', label: `No crop set for ${season}` }; }
   if (by === 'farm') { const g = growerRecs.get(f.growerId), k = farmKey(f); return { col: g?.farmColors?.[f.farm || ''] || hashCol(k), key: 'f:' + k, label: `${f.grower || 'No grower'} · ${f.farm || 'no farm name'}`, gid: f.growerId, farm: f.farm || '' }; }
   if (by === 'grower') { const g = growerRecs.get(f.growerId); return { col: g?.color || hashCol(f.growerId || f.grower || ''), key: 'g:' + (f.growerId || f.grower || ''), label: f.grower || 'No grower', gid: f.growerId }; }
+  if (by === 'drift') { const di = driftItems(), c = cropOf(f); if (!di) return { col: NOCOL, key: 'd:', label: 'Pick a product or tank mix' };
+    const d = c ? driftForSite(di.items, c, traitsOf(f)) : null; return d ? { col: DCOL[d.lvl], key: 'd:' + d.lvl, label: DWORD[d.lvl], ord: LVL[d.lvl] } : { col: NOCOL, key: 'd:', label: c ? 'Not rated for this crop' : `No crop set for ${season}`, ord: 0 }; }
   const s = statusOf(f.id); return { col: ACOL[s], key: 's:' + s, label: s === 'new' ? 'Not scouted' : ACT[s] };
 }
 const cropLabel = c => CROPS[c]?.label || (c ? c[0].toUpperCase() + c.slice(1) : '');
@@ -78,9 +80,9 @@ fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Pro
 
 /* ---------- state ---------- */
 let store = null, user = null, denied = false;
-const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map(), products = new Map(), varieties = new Map(), mixes = new Map(), recs = new Map(), cnotes = new Map(), activities = new Map();
+const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map(), products = new Map(), varieties = new Map(), layers = new Map(), mixes = new Map(), recs = new Map(), cnotes = new Map(), activities = new Map();
 const requests = new Map();
-const MAPS = { fields, visits, members, growers: growerRecs, notes, requests, products, varieties, mixes, recs, cropnotes: cnotes, activities };
+const MAPS = { fields, visits, members, growers: growerRecs, notes, requests, products, varieties, layers, mixes, recs, cropnotes: cnotes, activities };
 const loaded = { fields: false, visits: false, growers: false }, fromServer = {}, pendingCols = new Set();
 /* ---------- who is signed in: owner, scout or grower ---------- */
 let me = { role: 'owner' };
@@ -94,7 +96,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -168,14 +170,14 @@ function draw() {
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, layerForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
   after();
   hydratePhotos();
 }
-const fileBtn = (id, label, cls = 'btn') => `<label class="${cls}" for="${id}" style="margin:0" role="button" tabindex="0">${label}</label><input id="${id}" type="file" multiple hidden>`;
+const fileBtn = (id, label, cls = 'btn', extra = 'multiple') => `<label class="${cls}" for="${id}" style="margin:0" role="button" tabindex="0">${label}</label><input id="${id}" type="file" ${extra} hidden>`;
 const FORMATS = 'Shapefile (.zip, or .shp + .dbf + .prj together), KML/KMZ, GPX track or GeoJSON';
 
 /* ---------- sign-in gates ---------- */
@@ -238,7 +240,7 @@ function mapView() {
   <div class="mtools">
     ${d || !staff() ? '' : `<select id="m_grower" aria-label="Grower"><option value="">All growers</option>${gs.map(g => `<option ${g === filter.grower ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select>`}
     ${d ? '' : seasonSel('m_season')}
-    ${d ? '' : `<select id="m_color" aria-label="Color fields by">${[['status', 'Color: status'], ['crop', 'Color: crop'], ['farm', 'Color: farm'], ['grower', 'Color: grower']].filter(([k]) => staff() || k !== 'grower').map(([k, l]) => `<option value="${k}" ${k === colorBy() ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
+    ${d ? '' : `<select id="m_color" aria-label="Color fields by">${[['status', 'Color: status'], ['crop', 'Color: crop'], ['farm', 'Color: farm'], ['grower', 'Color: grower'], ['drift', 'Color: drift sensitivity']].filter(([k]) => staff() || k !== 'grower').map(([k, l]) => `<option value="${k}" ${k === colorBy() ? 'selected' : ''}>${l}</option>`).join('')}</select>${colorBy() === 'drift' ? driftPicker() : ''}`}
     <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
     ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
@@ -287,9 +289,9 @@ function assignColors(by) {
 function drawLegend(items) {
   const el = document.getElementById('mlegend'); if (!el) return;
   const by = colorBy(), edit = isBoss() && (by === 'farm' || by === 'grower');
-  items.sort((a, b) => a.label.localeCompare(b.label));
+  items.sort((a, b) => by === 'drift' ? (b.ord ?? 0) - (a.ord ?? 0) : a.label.localeCompare(b.label));
   el.hidden = !items.length;
-  el.innerHTML = `<div class="small muted" style="margin-bottom:4px">${{ status: 'Status', crop: `Crop · ${season}`, farm: 'Farm', grower: 'Grower' }[by]}${edit ? ' · tap a color to change it' : ''}</div>${items.map(x => edit && x.gid
+  el.innerHTML = `<div class="small muted" style="margin-bottom:4px">${{ status: 'Status', crop: `Crop · ${season}`, farm: 'Farm', grower: 'Grower', drift: `Drift sensitivity to ${driftItems()?.name || '…'} · ${season} crops and traits` }[by]}${edit ? ' · tap a color to change it' : ''}</div>${items.map(x => edit && x.gid
     ? `<button class="lg" data-act="mRecolor" data-id="${esc(x.key)}"><i style="background:${x.col}"></i>${esc(x.label)}</button>`
     : `<div class="lg"><i style="background:${x.col}"></i>${esc(x.label)}</div>`).join('')}`;
 }
@@ -305,7 +307,7 @@ function drawFieldLayer() {
     const fc = fieldColor(f), p = geomOf(f), col = fc.col, by = colorBy();
     if (!drawing && !legend.has(fc.key)) legend.set(fc.key, fc);
     let shape;
-    if (p.length) shape = L.polygon(M.toLL(p), { color: col === NOCOL ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : by === 'status' ? .18 : .45, interactive: !drawing });
+    if (p.length) shape = L.polygon(M.toLL(p), { color: col === NOCOL ? '#fff' : col, weight: 3, fillColor: col, fillOpacity: drawing ? .05 : by === 'status' ? .18 : by === 'drift' ? .55 : .45, interactive: !drawing });
     else { const c = locOf(f); if (!c) continue; shape = L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: col, fillOpacity: 1, interactive: !drawing }); }
     shape.bindTooltip(esc(f.name), { permanent: true, direction: 'center', className: 'flabel', interactive: false });
     if (!drawing) shape.on('click', e => { L.DomEvent.stopPropagation(e); mapState.panel = { field: f.id }; drawPanel(); });
@@ -462,7 +464,7 @@ function field() {
     ${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}
     ${polys.length ? `<button class="btn sm" data-act="dlBoundary" data-id="${esc(f.id)}">Export</button>${S ? `<button class="btn sm warn" data-act="rmBoundary" data-id="${esc(f.id)}">${armed === 'b' + f.id ? 'Tap again to remove' : 'Remove'}</button>` : ''}` : ''}</div></div>
     ${pending ? chooser() : ''}
-    ${polys.length || c ? '<div id="fmap" class="lmap"></div>' : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
+    ${polys.length || c ? '<div id="fmap" class="lmap"></div>' + layersSec(f) : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
   </div>
   ${S ? fieldJournal(f) : ''}
   ${fieldUseSec(f)}
@@ -590,6 +592,7 @@ function fieldMap(f, vs) {
   const el = document.getElementById('fmap'); if (!el) return;
   const m = M.makeMap(el); maps.push(m); cleanups.push(M.gpsLayer(m));
   const polys = geomOf(f), c = locOf(f), b = [];
+  drawLayers(m, f);
   if (polys.length) { const pg = L.polygon(M.toLL(polys), { color: '#e6bf45', weight: 3, fillOpacity: .08, interactive: false }).addTo(m); b.push(...M.toLL(polys).flat(2)); }
   else if (c) { L.circleMarker([c.lat, c.lng], { radius: 9, color: '#fff', weight: 3, fillColor: ACOL[statusOf(f.id)], fillOpacity: 1 }).addTo(m); b.push([c.lat, c.lng]); }
   vs.forEach(v => (v.pins || []).forEach(p => { L.marker([p.lat, p.lng], { icon: M.spotIcon(p.n, ACOL[v.action || 'none'], '#fff') }).bindTooltip(esc(`${fmt(v.date)}${p.label ? ' · ' + p.label : ''}`)).on('click', () => go({ name: 'report', id: v.id })).addTo(m); b.push([p.lat, p.lng]); }));
@@ -995,8 +998,9 @@ function parseNb(t) {
   return { site, traits: tr };
 }
 // One product against one neighbor: red (sensitive), yellow (caution), green (not sensitive), or null if not marked.
-function driftOf(p, text) {
-  const { site, traits } = parseNb(text), s = p?.drift?.[site]; if (!site || !s) return null;
+function driftOf(p, text) { const { site, traits } = parseNb(text); return driftOfSite(p, site, traits); }
+function driftOfSite(p, site, traits) {
+  const s = p?.drift?.[site]; if (!site || !s) return null;
   if (s === 'no') return { lvl: 'green', why: `not sensitive to ${p.name}` };
   if (s === 'maybe') return { lvl: 'yellow', why: `may be sensitive to ${p.name}` };
   if (hasTol(p) && tolerates(p, traits)) return { lvl: 'green', why: `${traits.join(', ')} tolerates ${p.name}` };
@@ -1005,9 +1009,10 @@ function driftOf(p, text) {
 }
 // The whole mix against one neighbor: the worst product decides.
 const itemProd = i => i.drift || i.tolTraits || i.tolAI ? i : products.get(i.productId) || i;
-function driftFor(items, text) {
+function driftFor(items, text) { const { site, traits } = parseNb(text); return driftForSite(items, site, traits); }
+function driftForSite(items, site, traits) {
   let lvl = null; const why = [];
-  (items || []).forEach(i => { const d = driftOf(itemProd(i), text); if (!d) return; if (!lvl || LVL[d.lvl] > LVL[lvl]) lvl = d.lvl; why.push(d); });
+  (items || []).forEach(i => { const d = driftOfSite(itemProd(i), site, traits); if (!d) return; if (!lvl || LVL[d.lvl] > LVL[lvl]) lvl = d.lvl; why.push(d); });
   return lvl ? { lvl, why: why.filter(d => d.lvl === lvl).map(d => d.why) } : null;
 }
 // Colors each side of a field's boundary by the rated neighbor across from it.
@@ -1312,6 +1317,163 @@ async function nwsWeather(lat, lng) {
   return [t != null ? `${t}°F` : '', ob.textDescription || '', w != null ? (w === 0 ? 'calm' : `wind ${dir(ob.windDirection?.value)} ${w} mph${g ? ` gusting ${g}` : ''}`) : '', rh != null ? `${Math.round(rh)}% humidity` : ''].filter(Boolean).join(', ')
     + ` (NWS ${sid}${ob.timestamp ? ', ' + new Date(ob.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''})`;
 }
+/* ---------- Map layers: planting, variety, fertilizer, zone and yield maps on a field ---------- */
+const LKINDS = { planting: 'Planting / as-planted', variety: 'Variety', fert: 'Fertilizer / Rx', zone: 'Zones', yield: 'Yield', soil: 'Soil samples', other: 'Other' };
+const guessKind = n => /variet|hybrid/i.test(n) ? 'variety' : /plant|seed/i.test(n) ? 'planting' : /fert|nitrogen|potash|phos|\brx\b|presc|urea|lime/i.test(n) ? 'fert' : /zone|\bmz\b/i.test(n) ? 'zone' : /yield|harvest/i.test(n) ? 'yield' : /soil|sample|grid/i.test(n) ? 'soil' : 'other';
+const fieldLayers = fid => [...layers.values()].filter(l => l.fieldId === fid).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (a.name || '').localeCompare(b.name || ''));
+const layerOn = new Set();   // layers switched on, this session
+let aligning = null;          // { id, b } while lining up a picture over the field
+const LAYER_MAX = 880000;     // stays under the database's 1 MB per record
+const featsOf = l => { try { return JSON.parse(l.feats || '[]'); } catch { return []; } };
+const rnd6 = c => [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6];
+function simplify(pts, tol) {   // Douglas–Peucker, in degrees
+  if (pts.length < 4 || !tol) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1; const st = [[0, pts.length - 1]];
+  while (st.length) { const [a, b] = st.pop(); let mx = 0, at = -1; const [x1, y1] = pts[a], [x2, y2] = pts[b], dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy || 1e-18;
+    for (let i = a + 1; i < b; i++) { const t = Math.max(0, Math.min(1, ((pts[i][0] - x1) * dx + (pts[i][1] - y1) * dy) / L2)), ex = x1 + t * dx - pts[i][0], ey = y1 + t * dy - pts[i][1], d = ex * ex + ey * ey; if (d > mx) { mx = d; at = i; } }
+    if (at > 0 && mx > tol * tol) { keep[at] = 1; st.push([a, at], [at, b]); } }
+  return pts.filter((_, i) => keep[i]);
+}
+// Shapes stored compactly; very detailed maps are simplified (and point maps thinned) to fit.
+function packFeats(feats) {
+  let tol = 0, every = 1;
+  for (let k = 0; k < 12; k++) {
+    const s = r => simplify(r.map(rnd6), tol), pts = feats.filter(f => f.pt);
+    const out = JSON.stringify(feats.filter((f, i) => !f.pt || pts.indexOf(f) % every === 0).map(f => ({ p: f.props || {}, ...(f.polys ? { polys: f.polys.map(p => p.map(s).filter(r => r.length > 3)).filter(p => p.length) } : f.line ? { line: s(f.line) } : { pt: rnd6(f.pt) }) })));
+    if (out.length <= LAYER_MAX) return { feats: out, thinned: tol > 0 || every > 1 };
+    if (pts.length > feats.length / 2) every *= 2; else tol = tol ? tol * 2.5 : 3e-6;
+  }
+  throw new Error('This map is too detailed to store. Export it with fewer zones or points and try again.');
+}
+// Which attribute to color by: a rate, variety or zone column if there is one.
+function pickAttr(feats) {
+  const keys = [...new Set(feats.flatMap(f => Object.keys(f.props || f.p || {})))], vals = k => feats.map(f => (f.props || f.p || {})[k]).filter(v => v !== '' && v != null);
+  const varied = keys.filter(k => new Set(vals(k)).size > 1);
+  return varied.find(k => /rate|target|appl|ratemass|seed|variet|hybrid|product|zone|yld|yield|vol/i.test(k)) || varied[0] || '';
+}
+const RAMP = ['#d7191c', '#fdae61', '#ffffbf', '#a6d96a', '#1a9641'];
+function layerStyle(l, feats) {
+  const a = l.attr, vals = feats.map(f => f.p?.[a]).filter(v => v !== '' && v != null), nums = vals.map(num).filter(v => v != null);
+  if (a && nums.length && nums.length >= vals.length * .9 && new Set(nums).size > 6) {
+    const s = [...nums].sort((x, y) => x - y), brk = [1, 2, 3, 4].map(i => s[Math.floor(i * s.length / 5)]);
+    const col = f => { const n = num(f.p?.[a]); if (n == null) return '#999'; let i = 0; while (i < 4 && n >= brk[i]) i++; return RAMP[i]; };
+    return { col, leg: RAMP.map((c, i) => [c, `${r3(i ? brk[i - 1] : s[0])} – ${r3(i < 4 ? brk[i] : s.at(-1))}`]) };
+  }
+  if (a && vals.length) { const cats = [...new Set(vals.map(String))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).slice(0, 40), cc = Object.fromEntries(cats.map((c, i) => [c, PALETTE[i % PALETTE.length]]));
+    return { col: f => cc[String(f.p?.[a])] || '#999', leg: cats.map(c => [cc[c], c]) }; }
+  return { col: () => '#e6bf45', leg: [] };
+}
+function fieldBounds(f, aspect) {
+  const p = geomOf(f).flat(2), c = locOf(f);
+  let s, w, n, e;
+  if (p.length) { s = Math.min(...p.map(x => x[1])); n = Math.max(...p.map(x => x[1])); w = Math.min(...p.map(x => x[0])); e = Math.max(...p.map(x => x[0])); }
+  else { const lat = c?.lat ?? CFG.startView.lat, lng = c?.lng ?? CFG.startView.lng; s = lat - .004; n = lat + .004; w = lng - .006; e = lng + .006; }
+  if (!aspect) return [[s, w], [n, e]];
+  // Fit the picture around the field, keeping its shape.
+  const cl = (s + n) / 2, cg = (w + e) / 2, kx = Math.cos(cl * Math.PI / 180), Wm = (e - w) * kx, Hm = n - s;
+  let W, H; if (aspect > Wm / Hm) { W = Wm * 1.15; H = W / aspect; } else { H = Hm * 1.15; W = H * aspect; }
+  return [[cl - H / 2, cg - W / 2 / kx], [cl + H / 2, cg + W / 2 / kx]];
+}
+function shrinkCanvas(c) {
+  let mx = 1800, q = .75, url;
+  for (let k = 0; k < 8; k++) {
+    const sc = Math.min(1, mx / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc);
+    const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height);
+    url = o.toDataURL('image/jpeg', q); if (url.length <= LAYER_MAX) return { img: url, w: o.width, h: o.height };
+    if (q > .5) q -= .1; else mx = Math.round(mx * .8);
+  }
+  throw new Error('That picture is too large to store');
+}
+async function pdfImage(file) {
+  const pdfjs = await import('./pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', import.meta.url).href;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise, pg = await doc.getPage(1);
+  const v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: Math.min(4, 2400 / Math.max(v0.width, v0.height)) });
+  const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height);
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: ctx, canvas: c, viewport: v }).promise;
+  return { ...shrinkCanvas(c), pages: doc.numPages };
+}
+async function fileImage(file) {
+  const b = await createImageBitmap(file), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); return shrinkCanvas(c);
+}
+async function addLayerFiles(files, f) {
+  const one = files[0], e = (one.name.split('.').pop() || '').toLowerCase(), base = one.name.replace(/\.[^.]+$/, '');
+  busy = 'Reading map…'; render();
+  try {
+    let l = { id: uid(), fieldId: f.id, growerId: f.growerId || '', name: base, kind: guessKind(one.name), year: season, created: today() };
+    if (['pdf', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif'].includes(e)) {
+      const im = e === 'pdf' ? await pdfImage(one) : await fileImage(one), b = fieldBounds(f, im.w / im.h);
+      l = { ...l, type: 'image', img: im.img, b, op: .7 };
+      await put('layers', l); layerOn.add(l.id); aligning = { id: l.id, b }; busy = ''; render();
+      toast(`${im.pages > 1 ? `Page 1 of ${im.pages} added. ` : ''}Drag the corners to line it up with the field, then tap Save position`); return;
+    }
+    const feats = await Geo.read(files); if (!feats.length) throw new Error('No shapes found in that file');
+    const pk = packFeats(feats); l = { ...l, type: 'vector', feats: pk.feats, n: feats.length, attr: pickAttr(feats) };
+    await put('layers', l); layerOn.add(l.id); busy = ''; render(); toast(`Map added: ${feats.length} shape${feats.length === 1 ? '' : 's'}${pk.thinned ? ' (simplified to fit)' : ''}`);
+  } catch (err) { busy = ''; render(); toast(err.message || String(err)); }
+}
+// Draws the switched-on layers on a field map; returns legends.
+function drawLayers(m, f) {
+  fieldLayers(f.id).filter(l => layerOn.has(l.id) || aligning?.id === l.id).forEach(l => {
+    if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : l.b, { opacity: aligning?.id === l.id ? aligning.op ?? l.op ?? .7 : l.op ?? .7, interactive: false }).addTo(m); if (aligning?.id === l.id) alignHandles(m, ov); return; }
+    const fs = featsOf(l), st = layerStyle(l, fs), tip = x => esc([l.attr ? `${l.attr}: ${x.p?.[l.attr] ?? '—'}` : '', ...Object.entries(x.p || {}).filter(([k]) => k !== l.attr).slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' · '));
+    fs.forEach(x => { const c = st.col(x);
+      const sh = x.polys ? L.polygon(M.toLL(x.polys), { color: c, weight: 1, fillColor: c, fillOpacity: .6 }) : x.line ? L.polyline(x.line.map(([a, b]) => [b, a]), { color: c, weight: 4 }) : L.circleMarker([x.pt[1], x.pt[0]], { radius: 4, color: c, weight: 0, fillColor: c, fillOpacity: .9 });
+      sh.bindTooltip(tip(x)).addTo(m); });
+  });
+}
+function alignHandles(m, ov) {
+  const ico = t => L.divIcon({ className: 'alh', html: `<span>${t}</span>`, iconSize: [34, 34] });
+  const nw = L.marker([aligning.b[1][0], aligning.b[0][1]], { draggable: true, icon: ico('↖') }).addTo(m), se = L.marker([aligning.b[0][0], aligning.b[1][1]], { draggable: true, icon: ico('↘') }).addTo(m);
+  const mid = () => [(aligning.b[0][0] + aligning.b[1][0]) / 2, (aligning.b[0][1] + aligning.b[1][1]) / 2], mv = L.marker(mid(), { draggable: true, icon: ico('✥') }).addTo(m);
+  const set = () => { ov.setBounds(aligning.b); nw.setLatLng([aligning.b[1][0], aligning.b[0][1]]); se.setLatLng([aligning.b[0][0], aligning.b[1][1]]); mv.setLatLng(mid()); };
+  nw.on('drag', e => { const p = e.target.getLatLng(); aligning.b = [[aligning.b[0][0], p.lng], [p.lat, aligning.b[1][1]]]; ov.setBounds(aligning.b); mv.setLatLng(mid()); });
+  se.on('drag', e => { const p = e.target.getLatLng(); aligning.b = [[p.lat, aligning.b[0][1]], [aligning.b[1][0], p.lng]]; ov.setBounds(aligning.b); mv.setLatLng(mid()); });
+  let from = null; mv.on('dragstart', () => { from = mid(); }).on('drag', e => { const p = e.target.getLatLng(), dl = p.lat - from[0], dg = p.lng - from[1]; from = [p.lat, p.lng]; aligning.b = aligning.b.map(([a, b]) => [a + dl, b + dg]); ov.setBounds(aligning.b); nw.setLatLng([aligning.b[1][0], aligning.b[0][1]]); se.setLatLng([aligning.b[0][0], aligning.b[1][1]]); });
+  const norm = () => { const [[a, b], [c, d]] = aligning.b; aligning.b = [[Math.min(a, c), Math.min(b, d)], [Math.max(a, c), Math.max(b, d)]]; set(); };
+  [nw, se].forEach(k => k.on('dragend', norm)); mv.on('dragend', set);
+}
+function layersSec(f) {
+  const l = fieldLayers(f.id), boss = isBoss();
+  if (!l.length && !boss) return '';
+  return `<div class="layers" style="margin-top:10px">
+  ${aligning && layers.get(aligning.id)?.fieldId === f.id ? `<div class="banner" style="margin:0 0 8px;border-color:var(--g2)"><b>Line up "${esc(layers.get(aligning.id).name)}"</b><p class="small" style="margin:4px 0 6px">Drag ↖ and ↘ to stretch it, ✥ to move it, until the field on the picture sits on the boundary. Fade it to see the aerial underneath.</p>
+    <div class="row"><label class="small" style="margin:0;color:inherit">Fade <input type="range" id="al_op" min="0.2" max="1" step="0.05" value="${aligning.op ?? layers.get(aligning.id).op ?? .7}" style="width:140px;vertical-align:middle"></label><button class="btn sm" data-act="alFit">Reset to field</button><span style="flex:1"></span><button class="btn sm" data-act="alCancel">Cancel</button><button class="btn sm go" data-act="alSave">Save position</button></div></div>` : ''}
+  <div class="row" style="justify-content:space-between"><b>Map layers</b>${boss ? fileBtn('lfile', busy === 'Reading map…' ? busy : '+ Add a map', 'btn sm', 'multiple accept=".zip,.shp,.dbf,.prj,.shx,.kml,.kmz,.geojson,.json,.pdf,.png,.jpg,.jpeg,.webp,.heic"') : ''}</div>
+  ${l.length ? `<div class="list" style="margin-top:6px">${l.map(x => { const on = layerOn.has(x.id), st = on && x.type === 'vector' ? layerStyle(x, featsOf(x)) : null;
+    return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between"><label style="display:flex;gap:8px;align-items:center;margin:0;color:inherit;font-weight:600"><input type="checkbox" class="l-on" data-id="${esc(x.id)}" ${on ? 'checked' : ''} style="width:20px;height:20px"> ${esc(x.name)}</label>
+      <span class="small muted">${esc([LKINDS[x.kind] || 'Map', x.year, x.type === 'image' ? 'picture' : `${x.n || ''} shapes`].filter(Boolean).join(' · '))}</span>${boss ? `<button class="btn sm" data-act="editLayer" data-id="${esc(x.id)}">Edit</button>` : ''}</div>
+      ${st?.leg.length ? `<div class="dlegend" style="font-size:13px">${x.attr ? `<b>${esc(x.attr)}</b>` : ''}${st.leg.slice(0, 16).map(([c, t]) => `<span><i style="background:${c};height:12px;width:16px"></i>${esc(t)}</span>`).join('')}${st.leg.length > 16 ? `<span class="muted">+${st.leg.length - 16} more</span>` : ''}</div>` : ''}</div>`; }).join('')}</div>`
+    : `<p class="small muted" style="margin:4px 0 0">Add planting, variety, fertilizer, zone or yield maps. Shapefiles (.zip, or .shp with .dbf and .prj), KML/KMZ and GeoJSON become colored layers. PDFs and pictures are laid over the field for you to line up.</p>`}</div>`;
+}
+function layerForm() {
+  const l = layers.get(view.id); if (!l) return '<p>Map not found.</p>';
+  const keys = l.type === 'vector' ? [...new Set(featsOf(l).flatMap(x => Object.keys(x.p || {})))] : [];
+  return `<div class="title"><h2>Edit map layer</h2><p class="muted" style="margin:0">${esc(fields.get(l.fieldId)?.name || '')}</p></div><form id="lform" class="sec"><div class="grid">
+    <div><label for="l_name">Name</label><input id="l_name" value="${esc(l.name || '')}"></div>
+    <div><label for="l_kind">Kind of map</label><select id="l_kind">${Object.entries(LKINDS).map(([k, t]) => `<option value="${k}" ${k === l.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div><label for="l_year">Season</label><input id="l_year" inputmode="numeric" value="${esc(l.year || '')}"></div>
+    ${l.type === 'vector' ? `<div><label for="l_attr">Color by</label><select id="l_attr"><option value="">One color</option>${keys.map(k => `<option ${k === l.attr ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>`
+      : `<div><label for="l_op">Fade (0.2 to 1)</label><input id="l_op" type="number" min="0.2" max="1" step="0.05" value="${esc(l.op ?? .7)}"></div>`}</div>
+    <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save</button>${l.type === 'image' ? `<button class="btn" type="button" data-act="alStart" data-id="${esc(l.id)}">Line up on the map</button>` : ''}<button class="btn" type="button" data-act="field" data-id="${esc(l.fieldId)}">Cancel</button>
+    <button class="btn warn" type="button" data-act="delLayer" data-id="${esc(l.id)}" style="margin-left:auto">${armed === 'L' + l.id ? 'Tap again to delete' : 'Delete map'}</button></div></form>`;
+}
+function saveLayer() {
+  const l = layers.get(view.id), g = k => document.getElementById('l_' + k)?.value.trim() ?? '';
+  const o = { ...l, name: g('name') || l.name, kind: g('kind'), year: g('year') };
+  if (l.type === 'vector') o.attr = g('attr'); else o.op = Math.min(1, Math.max(.2, num(g('op')) ?? .7));
+  put('layers', o); layerOn.add(o.id); toast('Map saved'); go({ name: 'field', id: l.fieldId });
+}
+
+/* ---------- Main map: color fields by drift sensitivity to a product or tank mix ---------- */
+const driftBy = () => { try { return localStorage.getItem('fs:driftby') || ''; } catch { return ''; } };
+function driftItems() {
+  const v = driftBy(), [t, id] = [v.slice(0, 1), v.slice(2)];
+  if (t === 'p' && products.has(id)) return { items: [{ productId: id }], name: products.get(id).name };
+  if (t === 'm' && mixes.has(id)) return { items: (mixes.get(id).items || []).filter(i => i.productId), name: mixes.get(id).name };
+  return null;
+}
+const driftPicker = () => `<select id="m_drift" aria-label="Drift sensitivity to"><option value="">Sensitivity to…</option>${mixList().length ? `<optgroup label="Tank mixes">${mixList().map(m => `<option value="m:${esc(m.id)}" ${driftBy() === 'm:' + m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</optgroup>` : ''}<optgroup label="Products">${productList().filter(p => p.type !== 'Adjuvant').map(p => `<option value="p:${esc(p.id)}" ${driftBy() === 'p:' + p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup></select>`;
 /* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
 const BD_FIRST = '2027';  // fields never driven are due this spring
 const bdOf = f => ({ last: f.bdrv?.last || '', every: +(f.bdrv?.every || 4) });
@@ -2436,6 +2598,12 @@ const acts = {
   epaFill: () => epaFill(), epaSearch: () => epaSearch(), epaPick: reg => { document.getElementById('p_epa').value = reg; document.getElementById('epaRes').innerHTML = ''; epaFill(reg); },
   dupProduct: id => go({ name: 'productForm', copy: id }),
   products: () => go({ name: 'products' }), pTab: t => { ptab = t; render(); },
+  editLayer: id => go({ name: 'layerForm', id }),
+  delLayer: id => { if (armed !== 'L' + id) { armed = 'L' + id; render(); return; } const l = layers.get(id); del('layers', id); layerOn.delete(id); if (aligning?.id === id) aligning = null; toast('Map deleted'); go({ name: 'field', id: l?.fieldId }); },
+  alStart: id => { const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
+  alFit: () => { const l = layers.get(aligning?.id); if (!l) return; const im = new Image(); im.onload = () => { aligning.b = fieldBounds(fields.get(l.fieldId), im.width / im.height); render(); }; im.src = l.img; },
+  alCancel: () => { aligning = null; render(); },
+  alSave: () => { const l = layers.get(aligning?.id); if (!l) return; put('layers', { ...l, b: aligning.b, op: aligning.op ?? l.op }); aligning = null; toast('Position saved'); render(); },
   editFieldDetails: id => go({ name: 'farmForm', fid: id }),
   editFarm: k => { const [gid, ...r] = k.split('|'); go({ name: 'farmForm', gid, farm: r.join('|') }); },
   stAdd: () => { const m = document.getElementById('st_method')?.value || 'row', n = document.querySelectorAll('.strow').length, last = [...document.querySelectorAll('.st-zone')].pop()?.value || ''; document.getElementById('stRows').insertAdjacentHTML('beforeend', standRow({ zone: last }, n, m)); document.querySelectorAll('.st-n')[n]?.focus(); },
@@ -2515,6 +2683,7 @@ document.addEventListener('submit', e => {
   else if (id === 'pform') { if (document.activeElement?.id === 'epaQ') epaSearch(); else if (document.activeElement?.id === 'p_epa' && !products.get(view.id)) epaFill(); else saveProduct(); }
   else if (id === 'varform') saveVariety();
   else if (id === 'fdform') saveFarm();
+  else if (id === 'lform') saveLayer();
   else if (id === 'xform') saveMix();
   else if (id === 'rform') saveRec();
   else if (id === 'cform') saveCnote();
@@ -2569,12 +2738,16 @@ app.addEventListener('change', async e => {
   if (id === 'fy' || id === 'm_season') { season = e.target.value; M.setPref('season', season + '|' + THIS_YEAR); if (id === 'm_season') { mapState.panel = null; drawFieldLayer(); drawPanel(); } else render(); }
   if (id === 'm_role') { const g = document.getElementById('m_gid'); if (g && g.tagName === 'SELECT') g.hidden = e.target.value !== 'grower'; }
   if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
-  if (id === 'm_color') { localStorage.setItem('fs:colorby', e.target.value); drawFieldLayer(); }
+  if (id === 'm_color') { const was = colorBy(); localStorage.setItem('fs:colorby', e.target.value); if (was === 'drift' || e.target.value === 'drift') render(); else drawFieldLayer(); }
+  if (id === 'm_drift') { try { localStorage.setItem('fs:driftby', e.target.value); } catch {} drawFieldLayer(); }
+  if (e.target.classList.contains('l-on')) { e.target.checked ? layerOn.add(e.target.dataset.id) : layerOn.delete(e.target.dataset.id); render(); }
+  if (id === 'al_op' && aligning) { aligning.op = +e.target.value; render(); }
   if (id === 'm_layer') { M.setPref('layer', e.target.value); maps.forEach(m => M.setLayer(m, e.target.value)); }
   if (e.target.type !== 'file') return;
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
   if (id === 'v_photo') return addPhotos(files);
   if (id === 'impfile') return importBackup(files[0]);
+  if (id === 'lfile') { const f = fields.get(view.id); if (f) addLayerFiles(files, f); return; }
   if (id === 'wfile') {
     readVisit(); let feats; try { feats = await Geo.read(files); } catch (err) { toast(err.message || 'Could not read that file'); return; }
     const pts = feats.filter(f => f.pt); if (!pts.length) { toast('No GPS points (waypoints) in that file'); return; }
@@ -2636,13 +2809,15 @@ function subscribeAll() {
     subs.push(store.subscribe('fields', onData('fields', fields), err, [['growerId', '==', me.growerId]]),
       store.subscribe('visits', onData('visits', visits), err, [['growerId', '==', me.growerId], ['shared', '==', true]]),
       store.subscribe('recs', onData('recs', recs), () => {}, [['growerId', '==', me.growerId], ['shared', '==', true]]),
+      store.subscribe('layers', onData('layers', layers), () => {}, [['growerId', '==', me.growerId]]),
+      store.subscribe('products', onData('products', products), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}),
       store.subscribe('cropnotes', onData('cropnotes', cnotes), () => {}, [['growerIds', 'array-contains', me.growerId], ['shared', '==', true]]));
     store.get('growers', me.growerId).then(g => { if (g) { growerRecs.set(g.id, g); render(); } }).catch(() => {});
     return;
   }
   subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('Grower records need the new Firebase rules — see the update steps'); }));
   // Products and tank mixes: everyone on the team uses them; only you change them.
-  subs.push(store.subscribe('products', onData('products', products), () => {}), store.subscribe('varieties', onData('varieties', varieties), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}), store.subscribe('recs', onData('recs', recs), () => {}), store.subscribe('cropnotes', onData('cropnotes', cnotes), () => {}));
+  subs.push(store.subscribe('layers', onData('layers', layers), () => {}), store.subscribe('products', onData('products', products), () => {}), store.subscribe('varieties', onData('varieties', varieties), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}), store.subscribe('recs', onData('recs', recs), () => {}), store.subscribe('cropnotes', onData('cropnotes', cnotes), () => {}));
   if (store.mode === 'cloud' ? me.role === 'owner' : true) subs.push(store.subscribe('activities', onData('activities', activities), () => {}));
   // Scouts only get the watch-outs; the rest of the journal is yours alone.
   subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }, me.role === 'owner' ? [] : [['watch', '==', true]]));
