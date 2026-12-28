@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-28a'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-28b'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -94,7 +94,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -161,14 +161,14 @@ function render() {
 }
 function draw() {
   teardown();
-  ['map', 'home', 'reports', 'growers', 'journal', 'products', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'reports' && ['rec', 'recForm', 'totals', 'report', 'cnote', 'cnoteForm'].includes(view.name)) || (n === 'growers' && ['billing', 'actForm'].includes(view.name)) || (n === 'products' && ['productForm', 'mixForm', 'varietyForm'].includes(view.name)) || (n === 'home' && ['cropPlan', 'field', 'histForm'].includes(view.name)) || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm') || (n === 'products' && ['productForm', 'mixForm'].includes(view.name))));
+  ['map', 'home', 'reports', 'growers', 'journal', 'products', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'reports' && ['rec', 'recForm', 'totals', 'report', 'cnote', 'cnoteForm'].includes(view.name)) || (n === 'growers' && ['billing', 'actForm', 'farmForm'].includes(view.name)) || (n === 'products' && ['productForm', 'mixForm', 'varietyForm'].includes(view.name)) || (n === 'home' && ['cropPlan', 'field', 'histForm'].includes(view.name)) || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm') || (n === 'products' && ['productForm', 'mixForm'].includes(view.name))));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st); badge();
   const nj = document.getElementById('n-journal'); if (nj) nj.hidden = !isBoss();
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
@@ -680,10 +680,11 @@ function visitForm() {
     <div><label for="v_field">Field</label><select id="v_field">${opts.map(x => `<option value="${esc(x.id)}" ${x.id === d.fieldId ? 'selected' : ''}>${esc(x.name)}${x.grower ? ' — ' + esc(x.grower) : ''}</option>`).join('')}</select></div>
     <div><label for="v_date">Date</label><input id="v_date" type="date" value="${esc(d.date)}"></div>
     <div><label for="v_stage">Growth stage</label>${st.length ? `<select id="v_stage"><option value="">—</option>${st.map(s => `<option ${s === d.stage ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : `<input id="v_stage" value="${esc(d.stage || '')}">`}</div>
-    <div><label for="v_scout">Scouted by</label><input id="v_scout" value="${esc(d.scout || localStorage.getItem('fs:scout') || '')}"></div>
-    <div><label for="v_stand">Stand (plants/acre)</label><input id="v_stand" inputmode="numeric" value="${esc(d.stand || '')}"></div>
-    <div><label for="v_cond">Weather</label><input id="v_cond" placeholder="e.g. 78°F, sunny, light SW wind" value="${esc(d.cond || '')}"></div>
-  </div></div>
+    ${scoutField(d)}
+    <div style="grid-column:1/-1"><label for="v_cond">Weather</label><div class="row"><input id="v_cond" placeholder="e.g. 78°F, sunny, light SW wind" value="${esc(d.cond || '')}" style="flex:1 1 260px"><button type="button" class="btn sm" data-act="wxFill">${busy === 'wx' ? 'Getting weather…' : '☁ Fill from NWS'}</button></div></div>
+  </div>
+  ${f.id ? `<div class="vcrop"><b>${esc(cropLabel(crop) || 'No crop set')}</b>${cy(f, yearOf(d.date)).variety ? ` · ${esc(cy(f, yearOf(d.date)).variety)}` : ''}${traitTag(f, yearOf(d.date))}${f.acres ? ` <span class="muted">· ${esc(f.acres)} ac</span>` : ''}</div>` : ''}</div>
+  ${standForm(d, f, crop)}
   <div class="sec"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Observations</h2><button class="btn sm" type="button" data-act="addObs">+ Add observation</button></div><div class="row no-print" style="margin:8px 0 4px"><span class="small muted">NDSU guides:</span>${guideLinks(3)}</div><div id="obsList">${d.obs.map((o, i) => obsRow(o, i, crop)).join('')}</div></div>
   ${condForm(d.conds || {})}
   <div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Trouble spots</h2><div class="row"><button class="btn sm gold" type="button" data-act="pinHere">📍 Pin where I'm standing</button>${fileBtn('wfile', 'Import GPS points', 'btn sm')}</div></div>
@@ -731,7 +732,8 @@ function obsRow(o, i, crop) {
 function readPins() { document.querySelectorAll('.pinrow').forEach(r => { const p = draft.pins.find(x => x.n === +r.dataset.n); if (p) p.label = r.querySelector('.p-label').value.trim(); }); }
 function readVisit() {
   const g = id => document.getElementById(id)?.value.trim() ?? '';
-  Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: g('v_scout'), stand: g('v_stand'), cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), notes: g('v_notes') });
+  const sd = readStand(); if (sd) { const c = standCalc(sd); if (c.n) { draft.stands = sd; if (c.avg != null) draft.stand = String(Math.round(c.avg)); } else if (draft.stands) { const had = standCalc(draft.stands).n; delete draft.stands; if (had) draft.stand = ''; } }
+  Object.assign(draft, { fieldId: g('v_field'), date: g('v_date'), stage: g('v_stage'), scout: isBoss() ? g('v_scout') : (view.vid && draft.scout ? draft.scout : myName()),  cond: g('v_cond'), action: g('v_action'), followUp: g('v_follow'), notes: g('v_notes') });
   if (document.getElementById('v_rec')) draft.rec = g('v_rec');  // scouts don't have this box: their saves leave the recommendation alone
   draft.obs = [...document.querySelectorAll('.obs')].map(r => ({ cat: r.querySelector('.o-cat').value, issue: r.querySelector('.o-issue').value.trim(), sev: r.querySelector('.o-sev').value, meas: r.querySelector('.o-meas').value.trim(), thr: r.querySelector('.o-thr').checked, note: r.querySelector('.o-note').value.trim() }));
   readPins();
@@ -861,7 +863,6 @@ function saveVisit() {
   draft.obs = draft.obs.filter(o => o.issue || o.meas || o.note);
   draft.nb = (draft.nb || []).filter(x => x.crop || x.note).map(({ carried, ...x }) => x);
   draft.updated = new Date().toISOString(); draft.growerId = fields.get(draft.fieldId)?.growerId || '';
-  try { localStorage.setItem('fs:scout', draft.scout); } catch {}
   filter.lastField = draft.fieldId;
   // The visit's journal box becomes (or updates) a note in that field's journal, linked back to this visit.
   const boss = isBoss(), jt = boss ? (document.getElementById('v_journal')?.value || '').trim() : '', jw = !!document.getElementById('v_jwatch')?.checked;
@@ -1099,13 +1100,14 @@ function reportBody(v, img = id => '', liveMap = false) {
   return `${LOGO ? `<img class="replogo" src="${LOGO}" alt="Hoversten Crop Consulting">` : ''}<h2 style="font-size:34px;margin-bottom:4px">Scouting report — ${esc(f.name || '')}</h2>
   <p class="muted" style="margin:0 0 14px">${esc([f.grower, f.farm].filter(Boolean).join(' · '))} · ${fmt(v.date)}${v.scout ? ` · Scouted by ${esc(v.scout)}` : ''}</p>
   <dl class="facts" style="margin-bottom:16px"><div><dt>Crop</dt><dd>${esc(cropLabel(cropOf(f, yearOf(v.date))))}${cy(f, yearOf(v.date)).variety ? ` · ${esc(cy(f, yearOf(v.date)).variety)}` : ''}${traitTag(f, yearOf(v.date))}</dd></div><div><dt>Growth stage</dt><dd>${esc(v.stage || '—')}</dd></div>${legalShort(f) ? `<div><dt>Legal</dt><dd>${esc(legalShort(f))}</dd></div>` : ''}
-    ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac</dd></div>` : ''}<div><dt>Weather</dt><dd>${esc(v.cond || '—')}</dd></div>
+    ${v.stand ? `<div><dt>Stand</dt><dd>${esc(isNaN(+v.stand) ? v.stand : (+v.stand).toLocaleString())} plants/ac${standCalc(v.stands).n ? ` <span class="small muted">(avg of ${standCalc(v.stands).n})</span>` : ''}</dd></div>` : ''}<div><dt>Weather</dt><dd>${esc(v.cond || '—')}</dd></div>
     <div><dt>Status</dt><dd>${pill(v.action || 'none')}</dd></div>${v.followUp ? `<div><dt>Next check</dt><dd>${fmt(v.followUp)}</dd></div>` : ''}</dl>
   ${condRows(v).length ? `<h3 style="font-size:22px;margin:10px 0 6px">Field conditions</h3><table><tbody>${condRows(v).map(([t, l]) => `<tr><th style="width:120px">${t}</th><td>${esc(l)}</td></tr>`).join('')}</tbody></table>` : ''}
   <h3 style="font-size:22px;margin:10px 0 6px">Observations</h3>
   ${obs.length ? `<div class="scroll"><table><thead><tr><th>Type</th><th>Issue</th><th>Severity</th><th>Measure</th><th>Notes</th></tr></thead><tbody>${obs.map(o => `<tr><td>${esc(o.cat)}</td><td><b>${esc(o.issue)}</b>${o.thr ? ' <span class="pill p-treat">At threshold</span>' : ''}</td><td>${esc(o.sev)}</td><td>${esc(o.meas)}</td><td>${esc(o.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No pest, disease, weed or nutrient issues found.</p>'}
   ${hasMap ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map</h3>${liveMap ? `<div id="rmap" class="lmap no-print"></div>${its && driftEdges(f, nb, its).length ? `<div class="no-print">${driftLegend()}</div>` : ''}<div class="print-only">${svgHtml}</div>` : svgHtml}` : ''}
   ${pins.length ? `<h3 style="font-size:20px;margin:14px 0 6px">Trouble spots</h3><table><thead><tr><th>#</th><th>What's there</th><th>Location</th></tr></thead><tbody>${pins.map(p => `<tr><td><b>${p.n}</b></td><td>${esc(p.label || '—')}</td><td><a href="${gmap(p.lat, p.lng)}" target="_blank" rel="noopener">${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}</a></td></tr>`).join('')}</tbody></table>` : ''}
+  ${standReport(v)}
   ${nbShow.length ? `<div class="${labels.length && !its ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
   ${its ? driftTable(nbShow, its, nbNotes) : `<table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>`}${its ? driftKey() : ''}</div>` : ''}
   ${v.rec || v.mix?.items?.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${v.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(v.rec)}</p>` : ''}
@@ -1175,6 +1177,118 @@ function sendBox(v) {
     <div class="row">${pend && !v.rec && !v.mix ? `<button class="btn sm" data-act="recForVisit" data-id="${esc(v.id)}">Add recommendation</button>` : ''}<button class="btn sm go" data-act="sendRep" data-id="${esc(v.id)}">${pend ? 'Approve & send to grower' : 'Send to grower'}</button>${pend ? `<button class="btn sm" data-act="approveOnly" data-id="${esc(v.id)}">Approve, don't send</button>` : ''}</div></div>`);
 }
 
+/* ---------- Farm details: row widths, seeding rates, equipment… per farm (or the whole operation) ---------- */
+const FD_TEXT = [['planter', 'Planter / drill'], ['sprayer', 'Sprayer (boom width, tank size)'], ['applicator', 'Who applies'], ['tillage', 'Tillage system'], ['drainage', 'Drainage / irrigation'], ['retailer', 'Retailer / co-op'], ['reps', 'Seed and chemical reps'], ['access', 'Access notes (gate codes, way in, parking)'], ['notes', 'Other notes']];
+const FD_CROPS = () => cropKeys().filter(k => k !== 'fallow');
+// A farm's details, with anything blank filled from the whole operation's.
+function farmInfo(g, farm) {
+  const a = g?.farmInfo?.['*'] || {}, b = farm ? g?.farmInfo?.[farm] || {} : {}, o = { ...a };
+  Object.entries(b).forEach(([k, v]) => { if (v && typeof v !== 'object') o[k] = v; });
+  o.rows = { ...(a.rows || {}), ...Object.fromEntries(Object.entries(b.rows || {}).filter(([, v]) => v)) };
+  o.seed = { ...(a.seed || {}), ...Object.fromEntries(Object.entries(b.seed || {}).filter(([, v]) => v)) };
+  return o;
+}
+const farmInfoOf = f => farmInfo(growerRecs.get(f?.growerId), f?.farm);
+const rowWidthOf = (f, crop) => num(farmInfoOf(f).rows?.[crop]);
+const fdLines = d => [...FD_CROPS().filter(k => d.rows?.[k] || d.seed?.[k]).map(k => `<div><dt>${esc(cropLabel(k))}</dt><dd>${[d.rows?.[k] ? `${esc(d.rows[k])} in rows` : '', d.seed?.[k] ? `seeded ${esc(d.seed[k])}` : ''].filter(Boolean).join(' · ')}</dd></div>`),
+  ...FD_TEXT.filter(([k]) => d[k]).map(([k, l]) => `<div><dt>${esc(l.split(' (')[0])}</dt><dd style="white-space:pre-wrap">${esc(d[k])}</dd></div>`)].join('');
+function farmDetailsSec(g) {
+  if (!staff()) return '';
+  const keys = ['*', ...(g.farms || [])];
+  return `<div class="sec"><h2>Farm details</h2><p class="small muted" style="margin:0 0 8px">Row widths, seeding rates, equipment and access, entered once. Each farm uses the whole operation's details for anything left blank. Row widths fill in stand counts.</p>
+  ${keys.map(k => { const own = g.farmInfo?.[k] || {}, d = k === '*' ? own : farmInfo(g, k), any = fdLines(own);
+    return `<div style="border-top:1px solid var(--line);padding:8px 0"><div class="row" style="justify-content:space-between"><h3 style="font-size:20px;margin:0">${esc(k === '*' ? 'Whole operation' : k)}</h3>${isBoss() ? `<button class="btn sm" data-act="editFarm" data-id="${esc(g.id + '|' + k)}">${any ? 'Edit' : '+ Add details'}</button>` : ''}</div>
+    ${any ? `<dl class="facts" style="margin-top:6px">${fdLines(d)}</dl>` : `<p class="small muted" style="margin:4px 0 0">${k === '*' ? 'Nothing yet.' : 'Uses the whole operation\'s details.'}</p>`}</div>`; }).join('')}</div>`;
+}
+function farmForm() {
+  const g = growerRecs.get(view.gid) || {}, k = view.farm, d = g.farmInfo?.[k] || {}, base = k === '*' ? {} : farmInfo(g, '');
+  return `<div class="title"><h2>Farm details · ${esc(k === '*' ? 'Whole operation' : k)}</h2><p class="muted" style="margin:0">${esc(g.name || '')}</p></div><form id="fdform" class="sec">
+  <h3 style="font-size:20px;margin:0 0 6px">By crop</h3>${k !== '*' ? '<p class="small muted" style="margin:0 0 6px">Leave blank to use the whole operation\'s (shown in gray).</p>' : ''}
+  <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Row width (in)</th><th>Usual seeding rate</th></tr></thead><tbody>${FD_CROPS().map(c => `<tr><td><b>${esc(cropLabel(c))}</b></td>
+    <td><input class="fd-row" data-crop="${c}" inputmode="decimal" value="${esc(d.rows?.[c] || '')}" placeholder="${esc(base.rows?.[c] || (c === 'sugarbeet' ? 'e.g. 22' : ['wheat', 'canola'].includes(c) ? 'e.g. 7.5' : 'e.g. 30'))}" style="width:100px"></td>
+    <td><input class="fd-seed" data-crop="${c}" value="${esc(d.seed?.[c] || '')}" placeholder="${esc(base.seed?.[c] || (c === 'corn' ? 'e.g. 32,000 seeds/ac' : c === 'soybean' ? 'e.g. 140,000 seeds/ac' : c === 'wheat' ? 'e.g. 1.4 million/ac' : ''))}"></td></tr>`).join('')}</tbody></table></div>
+  <div class="grid" style="margin-top:12px">${FD_TEXT.map(([f, l]) => `<div ${['access', 'notes', 'reps'].includes(f) ? 'style="grid-column:1/-1"' : ''}><label for="fd_${f}">${l}</label>${['access', 'notes'].includes(f) ? `<textarea id="fd_${f}" rows="2" placeholder="${esc(base[f] || '')}">${esc(d[f] || '')}</textarea>` : `<input id="fd_${f}" value="${esc(d[f] || '')}" placeholder="${esc(base[f] || '')}">`}</div>`).join('')}</div>
+  <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save farm details</button><button class="btn" type="button" data-act="grower" data-id="${esc(view.gid)}">Cancel</button></div></form>`;
+}
+function saveFarm() {
+  const g = growerRecs.get(view.gid); if (!g) return;
+  const pick = cls => Object.fromEntries([...document.querySelectorAll(cls)].map(x => [x.dataset.crop, x.value.trim()]).filter(([, v]) => v));
+  const d = { rows: pick('.fd-row'), seed: pick('.fd-seed'), ...Object.fromEntries(FD_TEXT.map(([f]) => [f, document.getElementById('fd_' + f)?.value.trim() || '']).filter(([, v]) => v)) };
+  if (Object.values(d.rows).some(v => num(v) == null)) { toast('Row widths should be numbers (inches)'); return; }
+  put('growers', { ...g, farmInfo: { ...(g.farmInfo || {}), [view.farm]: d } }); toast('Farm details saved'); go({ name: 'grower', id: g.id });
+}
+
+/* ---------- Stand counts: several counts by zone, averaged ---------- */
+const STAND_M = { row: 'Plants in a length of row', beet: 'Plants per 100 ft of row (sugarbeets)', sqft: 'Plants per square foot (drilled)' };
+const defMethod = (crop, rw) => crop === 'sugarbeet' ? 'beet' : ['wheat', 'canola'].includes(crop) || (rw && rw <= 10) ? 'sqft' : 'row';
+const thouLen = rw => rw ? Math.round(43560 / 1000 / (rw / 12) * 10) / 10 : null;   // 1/1000 acre of row
+function standCalc(s) {
+  if (!s) return { zones: [], avg: null, n: 0 };
+  const rw = num(s.rowIn), len = s.method === 'beet' ? 100 : num(s.len) || thouLen(rw), area = num(s.area) || 1;
+  const pa = n => s.method === 'sqft' ? n / area * 43560 : rw && len ? n * 43560 / (len * rw / 12) : null;
+  const raw = n => s.method === 'sqft' ? n / area : n;
+  const cs = (s.counts || []).filter(c => num(c.n) != null).map(c => ({ zone: c.zone || 'Field', n: num(c.n) }));
+  const by = new Map(); cs.forEach(c => { if (!by.has(c.zone)) by.set(c.zone, []); by.get(c.zone).push(c.n); });
+  const avg = l => l.reduce((a, b) => a + b, 0) / l.length;
+  const zones = [...by].map(([z, l]) => ({ zone: z, n: l.length, raw: avg(l.map(raw)), pa: pa(avg(l)) }));
+  const all = cs.map(c => c.n);
+  return { zones, n: all.length, raw: all.length ? avg(all.map(raw)) : null, avg: all.length ? pa(avg(all)) : null, len, rw, unit: s.method === 'sqft' ? 'plants/sq ft' : s.method === 'beet' ? 'per 100 ft' : len ? `per ${len} ft` : '' };
+}
+const fmtPA = x => x == null ? '—' : Math.round(x).toLocaleString();
+function standOut(s) {
+  const c = standCalc(s); if (!c.n) return '<p class="small muted" style="margin:6px 0 0">Add counts to see the average.</p>';
+  if (c.avg == null) return '<p class="small" style="margin:6px 0 0;color:var(--red)">Enter the row width to convert to plants per acre.</p>';
+  return `<div class="small" style="margin-top:6px">${c.zones.length > 1 ? c.zones.map(z => `<div>${esc(z.zone)}: <b>${fmtPA(z.pa)}</b> plants/ac <span class="muted">(${r3(z.raw)} ${c.unit}, ${z.n} count${z.n === 1 ? '' : 's'})</span></div>`).join('') : ''}
+    <div style="font-size:16px;margin-top:4px">Field average: <b>${fmtPA(c.avg)} plants/ac</b> <span class="muted small">(${r3(c.raw)} ${c.unit}, ${c.n} count${c.n === 1 ? '' : 's'})</span></div></div>`;
+}
+function standForm(d, f, crop) {
+  const rw0 = rowWidthOf(f, crop), s = d.stands || { method: defMethod(crop, rw0), rowIn: rw0 ? String(rw0) : '', counts: [{ zone: '', n: '' }] }, m = s.method || 'row';
+  const zl = [...new Set([...(s.counts || []).map(c => c.zone).filter(Boolean), 'Zone 1', 'Zone 2', 'Zone 3', 'Low ground', 'Hilltop', 'Headland'])];
+  return `<div class="sec" id="standSec"><h2>Stand counts</h2>
+  ${d.stand && !d.stands ? `<p class="small muted" style="margin:0 0 6px">Entered before: ${esc(d.stand)} plants/ac. Add counts below to replace it.</p>` : ''}
+  <div class="grid"><div><label for="st_method">Method</label><select id="st_method">${Object.entries(STAND_M).map(([k, l]) => `<option value="${k}" ${k === m ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${m !== 'sqft' ? `<div><label for="st_row">Row width (in)</label><input id="st_row" inputmode="decimal" value="${esc(s.rowIn || '')}" placeholder="${rw0 ? rw0 : 'e.g. 30'}">${rw0 ? '<div class="small muted">From farm details</div>' : ''}</div>` : ''}
+    ${m === 'row' ? `<div><label for="st_len">Length of row counted (ft)</label><input id="st_len" inputmode="decimal" value="${esc(s.len || '')}" placeholder="${thouLen(num(s.rowIn) || rw0) ? thouLen(num(s.rowIn) || rw0) + ' = 1/1000 acre' : 'e.g. 17.4'}"></div>` : ''}
+    ${m === 'sqft' ? `<div><label for="st_area">Area of each count (sq ft)</label><input id="st_area" inputmode="decimal" value="${esc(s.area || '')}" placeholder="1 (or hoop area, e.g. 2.4)"></div>` : ''}</div>
+  <div id="stRows" style="margin-top:8px">${(s.counts || []).map((c, i) => standRow(c, i, m)).join('')}</div><datalist id="zoneList">${zl.map(z => `<option value="${esc(z)}">`).join('')}</datalist>
+  <button type="button" class="btn sm" data-act="stAdd">+ Add count</button><div id="standOut">${standOut(s)}</div></div>`;
+}
+const standRow = (c, i, m) => `<div class="row strow" style="margin:4px 0"><input class="st-zone" list="zoneList" value="${esc(c.zone || '')}" placeholder="Zone (optional)" style="flex:1 1 140px" aria-label="Zone"><input class="st-n" inputmode="decimal" value="${esc(c.n ?? '')}" placeholder="${m === 'beet' ? 'Plants in 100 ft' : m === 'sqft' ? 'Plants counted' : 'Plants counted'}" style="flex:1 1 120px" aria-label="Count ${i + 1}"><button type="button" class="btn sm warn" data-act="stDel" aria-label="Remove count">×</button></div>`;
+function readStand() {
+  const m = document.getElementById('st_method')?.value; if (!m) return null;
+  const counts = [...document.querySelectorAll('.strow')].map(r => ({ zone: r.querySelector('.st-zone').value.trim(), n: r.querySelector('.st-n').value.trim() })).filter(c => c.n || c.zone);
+  return { method: m, rowIn: document.getElementById('st_row')?.value.trim() || '', len: document.getElementById('st_len')?.value.trim() || '', area: document.getElementById('st_area')?.value.trim() || '', counts };
+}
+function standReport(v) {
+  const c = standCalc(v.stands); if (!c.n || c.avg == null) return '';
+  const s = v.stands;
+  return `<h3 style="font-size:20px;margin:14px 0 6px">Stand counts</h3><table><thead><tr><th>Zone</th><th>Counts</th><th>Average</th><th>Plants / ac</th></tr></thead><tbody>${c.zones.map(z => `<tr><td>${esc(z.zone)}</td><td>${z.n}</td><td>${r3(z.raw)} ${esc(c.unit)}</td><td><b>${fmtPA(z.pa)}</b></td></tr>`).join('')}
+  ${c.zones.length > 1 ? `<tr><td><b>Field</b></td><td>${c.n}</td><td>${r3(c.raw)} ${esc(c.unit)}</td><td><b>${fmtPA(c.avg)}</b></td></tr>` : ''}</tbody></table>
+  <p class="small muted" style="margin:4px 0 0">${esc(STAND_M[s.method] || '')}${s.method !== 'sqft' && c.rw ? `, ${c.rw} in rows` : ''}${s.method === 'sqft' && num(s.area) && num(s.area) !== 1 ? `, ${s.area} sq ft per count` : ''}.</p>`;
+}
+
+/* ---------- Who scouted: from the signed-in account ---------- */
+const ownerName = () => { try { return localStorage.getItem('fs:myname') || localStorage.getItem('fs:scout') || ''; } catch { return ''; } };
+const myName = () => isBoss() ? ownerName() || (user?.email || '').split('@')[0] || 'Owner' : me.name || user?.email || '';
+const teamNames = () => [...new Set([myName(), ...[...members.values()].filter(m => m.role !== 'grower').map(m => m.name || m.id)])].filter(Boolean);
+function scoutField(d) {
+  if (!isBoss()) return `<div><label for="v_scout">Scouted by</label><input id="v_scout" value="${esc(view.vid && d.scout ? d.scout : myName())}" readonly style="background:var(--soft, #f3f4ef)"></div>`;
+  const cur = d.scout || myName(), l = [...new Set([cur, ...teamNames()])].filter(Boolean);
+  return `<div><label for="v_scout">Scouted by</label><select id="v_scout">${l.map(n => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
+}
+
+/* ---------- Weather from the National Weather Service ---------- */
+async function nwsWeather(lat, lng) {
+  const j = u => fetch(u, { headers: { Accept: 'application/geo+json' } }).then(r => { if (!r.ok) throw new Error('Weather service ' + r.status); return r.json(); });
+  const pt = await j(`https://api.weather.gov/points/${(+lat).toFixed(4)},${(+lng).toFixed(4)}`);
+  const st = await j(pt.properties.observationStations), sid = st.features?.[0]?.properties?.stationIdentifier; if (!sid) throw new Error('No weather station nearby');
+  const ob = (await j(`https://api.weather.gov/stations/${sid}/observations/latest`)).properties;
+  const F = c => c == null ? null : Math.round(c * 9 / 5 + 32), mph = k => k == null ? null : Math.round(k / 1.609);
+  const dir = x => x == null ? '' : ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'][Math.round(x / 22.5) % 16];
+  const t = F(ob.temperature?.value), w = mph(ob.windSpeed?.value), g = mph(ob.windGust?.value), rh = ob.relativeHumidity?.value;
+  return [t != null ? `${t}°F` : '', ob.textDescription || '', w != null ? (w === 0 ? 'calm' : `wind ${dir(ob.windDirection?.value)} ${w} mph${g ? ` gusting ${g}` : ''}`) : '', rh != null ? `${Math.round(rh)}% humidity` : ''].filter(Boolean).join(', ')
+    + ` (NWS ${sid}${ob.timestamp ? ', ' + new Date(ob.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''})`;
+}
 /* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
 const BD_FIRST = '2027';  // fields never driven are due this spring
 const bdOf = f => ({ last: f.bdrv?.last || '', every: +(f.bdrv?.every || 4) });
@@ -1939,8 +2053,9 @@ function settings() {
       <div class="row"><select class="rq-type" data-id="${esc(r.id)}" style="width:auto;flex:1 1 220px" aria-label="Approve as"><option value="scout" ${r.kind === 'scout' ? 'selected' : ''}>Approve as scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${r.kind !== 'scout' && (g.name || '').toLowerCase() === (r.farm || '').toLowerCase() ? 'selected' : ''}>Approve as grower: ${esc(g.name)}</option>`).join('')}</select>
       <button class="btn sm go" data-act="approveReq" data-id="${esc(r.id)}">Approve</button><button class="btn sm warn" data-act="declineReq" data-id="${esc(r.id)}">${armed === 'r' + r.id ? 'Tap again' : 'Decline'}</button></div></div>`).join('')}</div>
     ${!growerList().length ? '<p class="small muted">To approve a grower, add their grower record first (Growers tab).</p>' : ''}</div>` : ''}
+  ${isBoss() ? `<div class="sec"><h2>Your name on reports</h2><p class="small muted" style="margin-top:0">Fills in "Scouted by" on your visits. Scouts' names come from their accounts (set them under Team below).</p><input id="set_myname" value="${esc(ownerName())}" placeholder="e.g. Jake Hoversten" style="max-width:360px"></div>` : ''}
   ${cloud && owner ? `<div class="sec"><h2>Team and grower access</h2><p class="small" style="margin-top:0"><b>Scouts</b> see and edit everything in HoverView. <b>Growers</b> sign in to HCC Connect and see only their own fields. Either one creates their own password on the sign-in screen with the email you add here.</p>
-    <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}<div class="small muted">${roleLabel(m)}</div></div><div class="row"><select class="m-type" data-id="${esc(m.id)}" style="width:auto" aria-label="Account type for ${esc(m.id)}"><option value="scout" ${m.role !== 'grower' ? 'selected' : ''}>Scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${m.role === 'grower' && m.growerId === g.id ? 'selected' : ''}>Grower: ${esc(g.name)}</option>`).join('')}</select><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
+    <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}<div class="small muted">${roleLabel(m)}</div>${m.role !== 'grower' ? `<input class="m-name" data-id="${esc(m.id)}" value="${esc(m.name || '')}" placeholder="Name on reports" style="margin-top:4px;max-width:240px;padding:4px 8px" aria-label="Name for ${esc(m.id)}">` : ''}</div><div class="row"><select class="m-type" data-id="${esc(m.id)}" style="width:auto" aria-label="Account type for ${esc(m.id)}"><option value="scout" ${m.role !== 'grower' ? 'selected' : ''}>Scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${m.role === 'grower' && m.growerId === g.id ? 'selected' : ''}>Grower: ${esc(g.name)}</option>`).join('')}</select><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
     <form id="mform" class="row" style="margin-top:10px"><input id="m_email" type="email" placeholder="name@example.com" style="flex:2 1 220px" aria-label="Email to add">
       <select id="m_role" style="flex:1 1 120px" aria-label="Account type"><option value="scout">Scout</option><option value="grower">Grower</option></select>
       <select id="m_gid" style="flex:1 1 180px" aria-label="Which grower" hidden>${growerList().map(g => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>
@@ -2144,6 +2259,7 @@ function growerView() {
     <div><dt>Address</dt><dd>${esc(g.address || '—')}</dd></div>
   </dl>${g.notes ? `<p style="margin:12px 0 0;white-space:pre-wrap">${esc(g.notes)}</p>` : ''}</div>
   ${fs.length ? '<div class="sec"><h2>Fields</h2><div id="gmap" class="lmap" style="margin-bottom:12px"></div><div class="list">' + fs.map(fieldRow).join('') + '</div></div>' : `<div class="sec"><h2>Fields</h2><p class="muted" style="margin:0">No fields yet. Pick ${esc(g.name)} as the grower when you add or edit a field.</p></div>`}
+  ${farmDetailsSec(g)}
   ${farmNotesSec(g)}
   ${me.role === 'owner' && store.mode === 'cloud' ? `<div class="sec"><h2>HCC Connect access</h2><p class="small" style="margin-top:0">People added here sign in to HCC Connect and see ${esc(g.name)}'s fields only.</p>
     <div class="list">${acc.map(m => `<div class="item"><div>${esc(m.id)}</div><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div>`).join('') || '<p class="small muted">No one yet.</p>'}</div>
@@ -2297,6 +2413,13 @@ const acts = {
   epaFill: () => epaFill(), epaSearch: () => epaSearch(), epaPick: reg => { document.getElementById('p_epa').value = reg; document.getElementById('epaRes').innerHTML = ''; epaFill(reg); },
   dupProduct: id => go({ name: 'productForm', copy: id }),
   products: () => go({ name: 'products' }), pTab: t => { ptab = t; render(); },
+  editFarm: k => { const [gid, ...r] = k.split('|'); go({ name: 'farmForm', gid, farm: r.join('|') }); },
+  stAdd: () => { const m = document.getElementById('st_method')?.value || 'row', n = document.querySelectorAll('.strow').length, last = [...document.querySelectorAll('.st-zone')].pop()?.value || ''; document.getElementById('stRows').insertAdjacentHTML('beforeend', standRow({ zone: last }, n, m)); document.querySelectorAll('.st-n')[n]?.focus(); },
+  stDel: (_, b) => { b.closest('.strow').remove(); document.getElementById('standOut').innerHTML = standOut(readStand()); },
+  wxFill: async () => { readVisit(); const f = fields.get(draft.fieldId); let c = f && locOf(f);
+    busy = 'wx'; render();
+    try { if (!c) { M.gps.start(); const p = await M.gps.once(); c = { lat: p.lat, lng: p.lng }; } draft.cond = await nwsWeather(c.lat, c.lng); toast('Weather filled in — check it'); }
+    catch (e) { toast('Could not get weather: ' + (e.message || e)); } busy = ''; if (view.name === 'visitForm') render(); },
   newVariety: () => go({ name: 'varietyForm' }), editVariety: id => go({ name: 'varietyForm', id }),
   delVariety: id => { if (armed !== 'y' + id) { armed = 'y' + id; render(); return; } del('varieties', id); toast('Variety deleted'); ptab = 'varieties'; go({ name: 'products' }); },
   newProduct: () => go({ name: 'productForm' }), editProduct: id => go({ name: 'productForm', id }),
@@ -2367,6 +2490,7 @@ document.addEventListener('submit', e => {
   else if (id === 'nform') saveNote();
   else if (id === 'pform') { if (document.activeElement?.id === 'epaQ') epaSearch(); else if (document.activeElement?.id === 'p_epa' && !products.get(view.id)) epaFill(); else saveProduct(); }
   else if (id === 'varform') saveVariety();
+  else if (id === 'fdform') saveFarm();
   else if (id === 'xform') saveMix();
   else if (id === 'rform') saveRec();
   else if (id === 'cform') saveCnote();
@@ -2382,6 +2506,7 @@ document.addEventListener('submit', e => {
   }
 });
 app.addEventListener('input', e => {
+  if (e.target.closest?.('#standSec')) { const o = document.getElementById('standOut'); if (o) o.innerHTML = standOut(readStand()); }
   // Rate by active ingredient: typing lb a.i./ac fills the product rate, and the other way round.
   const t = e.target, cl = t.classList;
   if (cl.contains('x-ai') || cl.contains('x-rate')) { const row = t.closest('.mixrow'), pr = products.get(row?.querySelector('.x-prod')?.value), unit = row?.querySelector('.x-unit')?.value; if (pr && unit) { if (cl.contains('x-ai')) { const r = rateFromAi(pr, t.value, unit); if (r != null) row.querySelector('.x-rate').value = r3(r); } else { const ai = row.querySelector('.x-ai'); const a = aiOf(pr, t.value, unit); if (ai) ai.value = a != null ? r3(a) : ''; } } return; }
@@ -2397,6 +2522,9 @@ app.addEventListener('change', async e => {
   if (e.target.classList.contains('x-prod')) { readMix(); const it = xdraft.items[+e.target.dataset.i], pr = products.get(it.productId); if (pr) { it.unit = pr.unit || it.unit; if (!it.rate) it.rate = rateFor(pr, (xdraft.crops || [])[0]).rate || ''; } render(); return; }
   if (e.target.classList.contains('vm-use')) { const rf2 = view.name === 'recForm'; if (rf2) readRec(); else readVisit(); const d = rf2 ? rdraft : draft, it = d?.mix?.items[+e.target.dataset.i], pr = products.get(it?.productId); if (it && pr) { const old = rateFor(pr, d.mix.crop, it.useId), R = rateFor(pr, d.mix.crop, e.target.value), before = mixWording(d.mix); Object.assign(it, useBits(R)); if (R.rate && (!it.rate || it.rate === old.rate)) it.rate = R.rate; if ((d.rec || '').trim() === before) d.rec = mixWording(d.mix); } render(); return; }
   if (e.target.classList.contains('bd-every')) { if (!isBoss()) return; const f = fields.get(e.target.dataset.id); put('fields', { ...f, bdrv: { ...(f.bdrv || {}), every: e.target.value } }); toast(`Redrive every ${e.target.value} years`); render(); return; }
+  if (id === 'set_myname') { try { localStorage.setItem('fs:myname', e.target.value.trim()); } catch {} toast('Saved'); return; }
+  if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
+  if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
   if (id === 'f_crop') { const b = document.getElementById('fVarBox'); if (b) { const have = [...document.querySelectorAll('.f-trait:checked')].map(c => c.value), vids = [...document.querySelectorAll('.f-var:checked')].map(c => c.value); b.innerHTML = fieldVarBox(e.target.value, { traits: have, varieties: vids }); } return; }
   if (id === 'y_crop') { const b = document.getElementById('yTraits'); if (b) { const have = [...document.querySelectorAll('.y-trait:checked')].map(c => c.value); b.innerHTML = traitBoxes('y-trait', traitsForCrop(e.target.value, have), have); } return; }
   if (e.target.classList.contains('u-crop')) { const r = e.target.closest('.userow'); if (r) { const u = readUseRow(r); u.crop = e.target.value; r.outerHTML = useRow(u); } return; }
@@ -2466,7 +2594,7 @@ function badge() { const r = document.getElementById('n-reports'), w = isBoss() 
 async function whoAmI() {
   if (store.mode !== 'cloud') { me = { role: 'owner' }; return; }
   const key = 'fs:me:' + (user.email || '').toLowerCase();
-  try { const m = await store.get('members', (user.email || '').toLowerCase()); me = m ? { role: m.role || 'scout', growerId: m.growerId || '' } : { role: 'owner' }; try { localStorage.setItem(key, JSON.stringify(me)); } catch {} }
+  try { const m = await store.get('members', (user.email || '').toLowerCase()); me = m ? { role: m.role || 'scout', growerId: m.growerId || '', name: m.name || '' } : { role: 'owner' }; try { localStorage.setItem(key, JSON.stringify(me)); } catch {} }
   catch { try { me = JSON.parse(localStorage.getItem(key)) || { role: 'owner' }; } catch { me = { role: 'owner' }; } }
   if (me.role === 'grower' && !me.growerId) denied = true;
 }
