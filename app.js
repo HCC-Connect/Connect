@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29v'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29x'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1174,6 +1174,8 @@ function driftEdges(f, nb, items) {
 }
 // Neighbors for a field this season: from its latest scouting visit that has them.
 function nbForField(f, yr) { const v = fieldVisits(f.id, yr).find(x => nbList(x).some(n => n.crop)); return v ? nbList(v).filter(x => x.crop) : []; }
+const TOD = ['Dawn until 2 hours before sunset', '1 hour after sunrise until 2 hours before sunset', 'Daylight hours only', 'Not during temperature inversions', 'Evening, after bees stop foraging', 'Morning, after dew dries', 'Any time of day'];
+const LABEL_NOTE = 'Recommendations are advice only. The pesticide label is the law: the applicator must read the entire label and follow all of its directions, restrictions and precautions, including rates, crop stage and timing, PPE, re-entry and preharvest intervals, rotation restrictions, and drift and buffer requirements. If anything here differs from the label, follow the label. Hoversten Crop Consulting is not responsible for results, crop injury, or damage from an application or from not following the label.';
 const DRIFT_NOTE = 'Neighboring crops and drift ratings are a guide only. They are based on what Hoversten Crop Consulting recorded and may be incomplete or out of date. The applicator is responsible for confirming neighboring crops, wind and conditions at application, following all label drift and buffer requirements, and preventing off-target movement.';
 const driftLegend = () => `<div class="dlegend"><b>Field edge colors: drift risk</b><span><i style="background:${DCOL.red}"></i>Sensitive to drift</span><span><i style="background:${DCOL.yellow}"></i>Caution: may be sensitive</span><span><i style="background:${DCOL.green}"></i>Not sensitive</span><span class="muted">No color: not rated</span></div>`;
 const driftKey = () => `<p class="small" style="margin:6px 0 0">Field edges and neighbor labels on the map are colored by drift risk from this tank mix: <span style="color:${DCOL.red}">■</span> sensitive · <span style="color:${DCOL.yellow}">■</span> caution, may be sensitive · <span style="color:${DCOL.green}">■</span> not sensitive. Edges with no color have no rating.</p>`;
@@ -1261,7 +1263,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   ${nbShow.length ? `<div class="${labels.length && !its ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
   ${its ? driftTable(nbShow, its, nbNotes) : `<table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>`}${its ? driftKey() : ''}</div>` : ''}
   ${v.rec || v.mix?.items?.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${v.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(v.rec)}</p>` : ''}
-  ${v.mix?.items?.length ? reportMixTable(v, f) : ''}<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>` : ''}
+  ${v.mix?.items?.length ? reportMixTable(v, f) : ''}<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p><p class="small" style="margin:6px 0 0"><b>Read and follow the label:</b> ${LABEL_NOTE}</p>` : ''}
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
 function report() {
@@ -2265,6 +2267,8 @@ function productForm() {
   <p class="small muted" style="margin:0 0 6px">Water, nozzles and adjuvants show as suggestions in tank mixes and recommendations, where you can change them.</p>
   <div class="grid">
     ${inp('water', 'Suggested water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 15"')}${inp('waterMin', 'Label minimum water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 10 by ground"')}
+    ${inp('rainfast', 'Rainfast', 'placeholder="e.g. 1 hour; 30 minutes"')}
+    <div style="grid-column:1/-1"><label for="p_tod">Time of day to apply</label><input id="p_tod" list="todList" value="${esc(p.tod || '')}" placeholder="e.g. 1 hour after sunrise until 2 hours before sunset"><datalist id="todList">${TOD.map(t => `<option value="${esc(t)}">`).join('')}</datalist></div>
     <div style="grid-column:1/-1"><label for="p_nozzle">Nozzle / droplet size</label><input id="p_nozzle" value="${esc(p.nozzle || '')}" placeholder="e.g. Medium to coarse droplets; flat-fan or air-induction, 40–60 psi"></div>
   </div>
   <h4 style="margin:12px 0 4px">Suggested adjuvants</h4>
@@ -2345,7 +2349,7 @@ async function epaSearch() {
 function saveProduct() {
   const v = k => document.getElementById('p_' + k)?.value.trim() || '';
   const o = { ...(view.id ? products.get(view.id) : { id: uid(), created: today() }), updated: new Date().toISOString(), rup: document.getElementById('p_rup').checked };
-  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes', 'water', 'waterMin', 'nozzle', 'adjKind'].forEach(k => o[k] = v(k)); o.ppe = readPpe();
+  ['name', 'type', 'maker', 'epa', 'ai', 'form', 'group', 'aiConc', 'aiUnit', 'unit', 'rei', 'signal', 'crops', 'labelUrl', 'sdsUrl', 'notes', 'water', 'waterMin', 'nozzle', 'rainfast', 'tod', 'adjKind'].forEach(k => o[k] = v(k)); o.ppe = readPpe();
   o.ratings = readRatings(); o.residual = !!document.getElementById('p_residual')?.checked;
   if (isBoss() && document.getElementById('p_price')) { const pv = v('price'), per = v('per'), farms = Object.fromEntries([...document.querySelectorAll('.pfrow')].map(r => [r.querySelector('.pf-g').value, r.querySelector('.pf-f').value, r.querySelector('.pf-p').value.trim(), r.querySelector('.pf-u').value]).filter(([g, , pr]) => g && pr).map(([g, f, pr, u]) => [`${g}|${f}`, { price: pr, per: u }]));
     Object.entries({ ...(prices.get(o.id)?.farms || {}), ...farms }).forEach(([k, v]) => { const [gid, farm] = k.split('|'); if (!growerRecs.has(gid)) return; const rows = gpRows(gid).filter(r => !(r.productId === o.id && r.farm === farm)); put('gprices', { id: gid, growerId: gid, rows: [...rows, { id: uid(), productId: o.id, farm, price: v.price, per: v.per, by: 'hcc', updated: today() }] }); });
@@ -2525,7 +2529,7 @@ function groupsLine(items) { const by = {}; items.forEach(i => { const g = grpOf
 function adjSuggest(items) { const have = new Set(items.map(i => i.productId)), out = []; items.forEach(i => (products.get(i.productId)?.adjuvants || []).forEach(a => { if (a.productId && !have.has(a.productId) && products.get(a.productId)) { have.add(a.productId); out.push({ ...a, for: products.get(i.productId)?.name }); } })); return out; }
 const adjBtns = (items, act) => { const l = adjSuggest(items); return l.length ? `<div class="row" style="margin-top:6px"><span class="small muted">Suggested adjuvants:</span>${l.map(a => `<button type="button" class="btn sm" data-act="${act}" data-id="${esc(a.productId)}|${esc(a.rate || '')}|${esc(a.unit || '')}" title="Suggested with ${esc(a.for || '')}${a.note ? ' — ' + esc(a.note) : ''}">+ ${esc(products.get(a.productId).name)}${a.rate ? ` ${esc(a.rate)} ${esc(a.unit || '')}` : ''}</button>`).join('')}</div>` : ''; };
 // A copy of a library product for a visit or recommendation, as it stands today.
-function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', rup: !!p.rup, ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolTraits?.length ? { tolTraits: p.tolTraits } : {}), ...(p.tolAI?.length ? { tolAI: p.tolAI } : {}), ...(p.ppe ? { ppe: p.ppe } : {}), ...(p.drift && Object.keys(p.drift).length ? { drift: p.drift } : {}), ...useBits(R) }; }
+function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', ...(p.rainfast ? { rainfast: p.rainfast } : {}), ...(p.tod ? { tod: p.tod } : {}), rup: !!p.rup, ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolTraits?.length ? { tolTraits: p.tolTraits } : {}), ...(p.tolAI?.length ? { tolAI: p.tolAI } : {}), ...(p.ppe ? { ppe: p.ppe } : {}), ...(p.drift && Object.keys(p.drift).length ? { drift: p.drift } : {}), ...useBits(R) }; }
 // The chosen label use and its limits, copied into a recommendation.
 const useBits = R => ({ useId: R.useId || '', use: R.n > 1 || R.use ? R.useLabel : '', phi: R.phi || '', maxSeason: R.maxSeason || '', maxApps: R.maxApps || '', retreat: R.retreat || '', timing: R.timing || '', apTypes: R.apTypes || [], restrict: R.restrict || '' });
 // Reads the editable parts of a recommendation's tank mix: rates, water, nozzles.
@@ -2620,13 +2624,22 @@ function visitMixTable(d, f, ctx = {}) {
     <div><label for="vm_nozzle">Nozzles / droplet size</label><input id="vm_nozzle" value="${esc(m.nozzle || '')}" placeholder="${esc(nh || 'e.g. Medium to coarse droplets, flat-fan')}">${nh && nh !== m.nozzle ? `<div class="small muted">From the products: ${esc(nh)} <button type="button" class="btn sm" data-act="vNozzle">Use this</button></div>` : ''}</div></div>
   <p class="small muted" style="margin:6px 0 0">${groupsLine(m.items) ? `Groups: ${esc(groupsLine(m.items))}. ` : ''}${rei ? `REI: ${rei} hours (longest in the mix). ` : ''}Rates, water and nozzles here can be changed for this recommendation only.</p></div>`;
 }
+function logistics(rows) {
+  rows = rows.filter(r => r[1]); if (!rows.length) return '';
+  return `<details class="logi" style="margin-top:10px"><summary style="cursor:pointer;font-weight:600;font-size:17px">Logistics <span class="small muted" style="font-weight:normal">— water, nozzles, timing, rainfast, intervals and PPE</span></summary>
+  <table style="margin-top:6px"><tbody>${rows.map(([k, v]) => `<tr><th style="text-align:left;width:34%;vertical-align:top">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table></details>`;
+}
+addEventListener('beforeprint', () => document.querySelectorAll('details.logi').forEach(d => d.open = true));
 function reportMixTable(v, f) {
   const m = v.mix, ac = f.acres, rei = Math.max(0, ...m.items.map(i => num(i.rei) || 0)), lim = (k, fn) => m.items.filter(i => i[k]).map(i => `${i.name}${i.use ? ` (${i.use})` : ''}: ${fn(i)}`);
+  const pv = (i, k) => i[k] || products.get(i.productId)?.[k], per = k => m.items.filter(i => pv(i, k)).map(i => `${i.name}: ${pv(i, k)}`);
+  const rfs = per('rainfast'), todAll = [...new Set(m.items.map(i => pv(i, 'tod')).filter(Boolean))], tods = todAll.length === 1 && m.items.length > 1 ? todAll : per('tod');
   const phis = lim('phi', i => i.phi), rts = lim('retreat', i => `${i.retreat} days`), rsx = lim('restrict', i => i.restrict), ppes = [...new Set(m.items.filter(i => i.ppe).map(i => `${i.name}: ${i.ppe}`))], mxs = lim('maxSeason', i => `${i.maxSeason} ${i.unit}/ac${i.maxApps ? `, ${i.maxApps} applications` : ''}`);
   return `<h3 style="font-size:20px;margin:14px 0 6px">Tank mix: ${esc(m.name)}</h3>
   <p class="small" style="margin:0 0 6px">Mixing order (A.P.P.L.E.S.): fill the tank ½–¾ with water and start agitation, then add in the order below, letting each go into solution before the next. Follow any label directions that differ.</p>
   <div class="scroll"><table><thead><tr><th>#</th><th>Product</th><th>Active ingredient</th><th>EPA Reg. No.</th><th>Rate / ac</th>${ac ? `<th>Total for ${esc(ac)} ac</th>` : ''}</tr></thead><tbody>${applesSort(m.items).map((i, k) => `<tr><td><b>${k + 1}</b></td><td><b>${esc(i.name)}</b>${i.rup ? ' (RUP)' : ''}<div class="small muted">${esc(stepLabel(i))}</div>${i.use ? `<div class="small">Label use: ${esc(i.use)}</div>` : ''}${i.timing ? `<div class="small">Timing: ${esc(i.timing)}</div>` : ''}</td><td>${esc(i.ai || '—')}</td><td>${esc(i.epa || '—')}</td><td>${esc(i.rate)} ${esc(i.unit)}${aiTxt(prodOf(i), i.rate, i.unit) ? `<div class="small muted">${aiTxt(prodOf(i), i.rate, i.unit)}</div>` : ''}</td>${ac ? `<td>${mixTotals(i, ac) || '—'}</td>` : ''}</tr>`).join('')}</tbody></table></div>
-  <p class="small" style="margin:6px 0 0">${m.carrier ? `<b>Water: ${esc(m.carrier)} gal/ac.</b> ` : ''}${m.nozzle ? `<b>Nozzles:</b> ${esc(m.nozzle)}. ` : ''}${groupsLine(m.items) ? `Mode-of-action groups: ${esc(groupsLine(m.items))}. ` : ''}${rei ? `<b>REI: ${rei} hours</b> (longest in the mix). ` : ''}${phis.length ? `PHI — ${esc(phis.join('; '))}. ` : ''}${rts.length ? `Minimum days between applications — ${esc(rts.join('; '))}. ` : ''}${rsx.length ? `<b>Restrictions</b> — ${esc(rsx.join('; '))}. ` : ''}${ppes.length ? `<b>PPE</b> — ${esc(ppes.join('; '))}. ` : ''}${mxs.length ? `Max per season — ${esc(mxs.join('; '))}. ` : ''}Always read and follow the label.</p>`;
+  <p class="small" style="margin:6px 0 0">${m.carrier ? `<b>Water: ${esc(m.carrier)} gal/ac.</b> ` : ''}${rei ? `<b>REI: ${rei} hours.</b> ` : ''}Always read and follow the label.</p>
+  ${logistics([['Water', m.carrier ? `${m.carrier} gal/ac` : ''], ['Nozzles', m.nozzle], ['Time of day', tods.join('; ')], ['Rainfast', rfs.join('; ')], ['REI', rei ? `${rei} hours (longest in the mix)` : ''], ['PHI', phis.join('; ')], ['Minimum days between applications', rts.join('; ')], ['Max per season', mxs.join('; ')], ['Restrictions', rsx.join('; ')], ['PPE', ppes.join('; ')], ['Mode-of-action groups', groupsLine(m.items)]])}`;
 }
 
 /* ---------- Recommendations: added to a scout's report, or written on their own for one or more fields ---------- */
@@ -2714,7 +2727,7 @@ function recDoc(r, S) {
   ${r.mix?.items?.length ? reportMixTable({ mix: r.mix }, { acres: acres ? fmtN(acres) : '' }) : ''}
   ${(() => { if (!r.mix?.items?.length) return ''; const its = r.mix.items, nbs = fl.map(f => [f, nbForField(f, yr)]).filter(([, nb]) => nb.length), map = driftMap(fl, yr, its);
     return `${map ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map and neighbors</h3>${map}` : ''}${nbs.map(([f, nb]) => `<h3 style="font-size:18px;margin:12px 0 4px">Around ${esc(f.name)}</h3>${driftTable(nb, its, false)}`).join('')}${nbs.length ? driftKey() : map ? '<p class="small muted">No neighboring crops recorded yet. They come from the latest scouting visit to each field this season.</p>' : ''}`; })()}
-  <p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>
+  <p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p><p class="small" style="margin:6px 0 0"><b>Read and follow the label:</b> ${LABEL_NOTE}</p>
   ${S && r.notes ? `<div class="no-print" style="margin-top:14px"><h3 style="font-size:18px;margin:0 0 4px">Internal notes</h3><p style="margin:0;white-space:pre-wrap">${esc(r.notes)}</p></div>` : ''}`;
 }
 function recSendBox(r) {
