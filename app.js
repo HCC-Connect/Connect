@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-28e'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29a'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,9 +80,9 @@ fetch('icons/logo.png').then(r => r.ok ? r.blob() : null).then(b => b && new Pro
 
 /* ---------- state ---------- */
 let store = null, user = null, denied = false;
-const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map(), products = new Map(), varieties = new Map(), layers = new Map(), plans = new Map(), prices = new Map(), mixes = new Map(), recs = new Map(), cnotes = new Map(), activities = new Map();
+const fields = new Map(), visits = new Map(), members = new Map(), growerRecs = new Map(), notes = new Map(), photoCache = new Map(), products = new Map(), varieties = new Map(), layers = new Map(), plans = new Map(), prices = new Map(), retailers = new Map(), mixes = new Map(), recs = new Map(), cnotes = new Map(), activities = new Map();
 const requests = new Map();
-const MAPS = { fields, visits, members, growers: growerRecs, notes, requests, products, varieties, layers, plans, prices, mixes, recs, cropnotes: cnotes, activities };
+const MAPS = { fields, visits, members, growers: growerRecs, notes, requests, products, varieties, layers, plans, prices, retailers, mixes, recs, cropnotes: cnotes, activities };
 const loaded = { fields: false, visits: false, growers: false }, fromServer = {}, pendingCols = new Set();
 /* ---------- who is signed in: owner, scout or grower ---------- */
 let me = { role: 'owner' };
@@ -96,7 +96,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -163,14 +163,14 @@ function render() {
 }
 function draw() {
   teardown();
-  ['map', 'home', 'reports', 'growers', 'journal', 'products', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'reports' && ['rec', 'recForm', 'totals', 'report', 'cnote', 'cnoteForm'].includes(view.name)) || (n === 'growers' && ['billing', 'actForm'].includes(view.name)) || (n === 'growers' && view.name === 'farmForm' && !view.fid) || (n === 'products' && ['productForm', 'mixForm', 'varietyForm', 'planForm'].includes(view.name)) || (n === 'home' && ['cropPlan', 'field', 'histForm'].includes(view.name)) || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm') || (n === 'products' && ['productForm', 'mixForm'].includes(view.name))));
+  ['map', 'home', 'reports', 'growers', 'journal', 'products', 'follow', 'settings'].forEach(n => document.getElementById('n-' + n)?.classList.toggle('on', view.name === n || (n === 'reports' && ['rec', 'recForm', 'totals', 'report', 'cnote', 'cnoteForm'].includes(view.name)) || (n === 'growers' && ['billing', 'actForm', 'retailers', 'retailerForm'].includes(view.name)) || (n === 'growers' && view.name === 'farmForm' && !view.fid) || (n === 'products' && ['productForm', 'mixForm', 'varietyForm', 'planForm'].includes(view.name)) || (n === 'home' && ['cropPlan', 'field', 'histForm'].includes(view.name)) || (n === 'growers' && ['grower', 'growerForm'].includes(view.name)) || (n === 'journal' && view.name === 'noteForm') || (n === 'products' && ['productForm', 'mixForm'].includes(view.name))));
   const st = staff(); document.querySelectorAll('[data-staff]').forEach(el => el.hidden = !st); badge();
   const nj = document.getElementById('n-journal'); if (nj) nj.hidden = !isBoss();
   const hb = document.querySelector('.logo h1'); if (hb) hb.textContent = brand(); document.title = brand();
   const nh = document.getElementById('n-home'); if (nh) nh.textContent = st ? 'Fields' : 'My fields';
   after = () => {};
   const gate = gateView();
-  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, layerForm, planForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
+  const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, layerForm, planForm, retailers: retailersView, retailerForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
   app.innerHTML = V();
   if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
@@ -1183,8 +1183,60 @@ function sendBox(v) {
     <div class="row">${pend && !v.rec && !v.mix ? `<button class="btn sm" data-act="recForVisit" data-id="${esc(v.id)}">Add recommendation</button>` : ''}<button class="btn sm go" data-act="sendRep" data-id="${esc(v.id)}">${pend ? 'Approve & send to grower' : 'Send to grower'}</button>${pend ? `<button class="btn sm" data-act="approveOnly" data-id="${esc(v.id)}">Approve, don't send</button>` : ''}</div></div>`);
 }
 
+/* ---------- Equipment on farms, and the retailer list ---------- */
+const EQ_TYPES = { 'Power units': ['Tractor', 'Self-propelled sprayer', 'Combine', 'Swather / windrower', 'Floater / spreader truck'], Implements: ['Planter', 'Drill / air seeder', 'Pull-type sprayer', 'Tillage', 'Strip-till bar', 'Fertilizer / NH3 applicator', 'Beet harvester', 'Beet defoliator', 'Other'] };
+const SELLS = ['Seed', 'Chemical', 'Fertilizer', 'Custom application', 'Agronomy / scouting', 'Soil sampling', 'Fuel', 'Equipment'];
+const retailerList = () => [...retailers.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+const eqLine = e => [e.make, e.model].filter(Boolean).join(' ') + (e.size ? ` · ${e.size}` : '') + (e.details ? ` · ${e.details}` : '');
+const buyLine = b => { const r = retailers.get(b.retailerId); return `${r ? r.name : b.name || 'Retailer'}${(b.what || []).length ? ` (${b.what.join(', ')})` : ''}${b.rep ? ` · rep ${b.rep}` : ''}`; };
+function eqRow(e = {}) {
+  return `<div class="eqrow" data-id="${esc(e.id || uid())}"><select class="eq-type" aria-label="Type">${Object.entries(EQ_TYPES).map(([g, l]) => `<optgroup label="${g}">${l.map(t => `<option ${t === e.type ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>`).join('')}</select>
+    <input class="eq-make" value="${esc(e.make || '')}" placeholder="Manufacturer, e.g. John Deere" aria-label="Manufacturer"><input class="eq-model" value="${esc(e.model || '')}" placeholder="Model, e.g. 1775NT" aria-label="Model">
+    <input class="eq-size" value="${esc(e.size || '')}" placeholder="Width / size, e.g. 24 row 30 in, 120 ft, 1,200 gal" aria-label="Width or size"><input class="eq-details" value="${esc(e.details || '')}" placeholder="Details (optional)" aria-label="Details">
+    <button type="button" class="btn sm warn" data-act="eqDel" aria-label="Remove">×</button></div>`;
+}
+function buyRow(b = {}) {
+  const r = retailers.get(b.retailerId), what = r?.sells?.length ? r.sells : SELLS, dl = 'reps-' + (b.retailerId || 'x');
+  return `<div class="buyrow" data-id="${esc(b.id || uid())}"><div class="row"><select class="by-ret" aria-label="Retailer" style="flex:1 1 220px"><option value="">Pick a retailer…</option>${retailerList().map(x => `<option value="${esc(x.id)}" ${x.id === b.retailerId ? 'selected' : ''}>${esc(x.name)}${x.town ? ` · ${esc(x.town)}` : ''}</option>`).join('')}</select>
+    <input class="by-rep" list="${dl}" value="${esc(b.rep || '')}" placeholder="Their rep" style="flex:1 1 180px" aria-label="Rep"><datalist id="${dl}">${(r?.reps || []).map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    <button type="button" class="btn sm warn" data-act="buyDel" aria-label="Remove">×</button></div>
+    <div class="row" style="margin-top:4px"><span class="small muted">Buys:</span>${what.map(w => `<label class="chk" style="display:flex;gap:5px;align-items:center;margin:0 10px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="by-what" value="${esc(w)}" ${(b.what || []).includes(w) ? 'checked' : ''}> ${esc(w)}</label>`).join('')}</div></div>`;
+}
+const readEq = () => [...document.querySelectorAll('.eqrow')].map(r => { const g = c => r.querySelector('.eq-' + c)?.value.trim() || ''; return { id: r.dataset.id, type: g('type'), make: g('make'), model: g('model'), size: g('size'), details: g('details') }; }).filter(e => e.make || e.model || e.size || e.details);
+const readBuys = () => [...document.querySelectorAll('.buyrow')].map(r => ({ id: r.dataset.id, retailerId: r.querySelector('.by-ret').value, rep: r.querySelector('.by-rep').value.trim(), what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) })).filter(b => b.retailerId);
+// Retailers: entered once, with what they sell and their reps.
+function retailersView() {
+  const l = retailerList(), boss = isBoss();
+  const users = id => growerList().filter(g => Object.values(g.farmInfo || {}).some(d => (d.buys || []).some(b => b.retailerId === id)));
+  return `<div class="title"><h2>Retailers</h2><div class="row"><button class="btn" data-act="growersPage">← Growers</button>${boss ? '<button class="btn go" data-act="newRetailer">+ New retailer</button>' : ''}</div></div>
+  <div class="list">${l.map(r => `<button class="item" data-act="${boss ? 'editRetailer' : 'growersPage'}" data-id="${esc(r.id)}"><div><h3>${esc(r.name)}${r.town ? ` <span class="small muted" style="font-weight:500">· ${esc(r.town)}</span>` : ''}</h3>
+    <div class="small">${esc((r.sells || []).join(', '))}</div><div class="small muted">${(r.reps || []).map(p => esc([p.name, p.handles].filter(Boolean).join(': '))).join(' · ')}${users(r.id).length ? ` · used by ${users(r.id).map(g => esc(g.name)).join(', ')}` : ''}</div></div></button>`).join('')
+    || `<div class="empty"><h2>No retailers yet</h2><p class="muted">Add the co-ops and dealers in your area, with what they sell and their reps. Then check them off in each grower's farm details.</p></div>`}</div>`;
+}
+const repRow = (p = {}) => `<div class="row reprow" style="margin:4px 0"><input class="rp-name" value="${esc(p.name || '')}" placeholder="Name" style="flex:1 1 160px" aria-label="Rep name"><input class="rp-handles" value="${esc(p.handles || '')}" placeholder="Handles, e.g. seed" style="flex:1 1 140px" aria-label="What they handle"><input class="rp-phone" value="${esc(p.phone || '')}" placeholder="Phone" inputmode="tel" style="flex:1 1 130px" aria-label="Phone"><input class="rp-email" value="${esc(p.email || '')}" placeholder="Email" inputmode="email" style="flex:1 1 180px" aria-label="Email"><button type="button" class="btn sm warn" data-act="repDel" aria-label="Remove rep">×</button></div>`;
+function retailerForm() {
+  const r = view.id ? retailers.get(view.id) || {} : {};
+  return `<div class="title"><h2>${view.id ? 'Edit retailer' : 'New retailer'}</h2></div><form id="rtform" class="sec"><div class="grid">
+    <div><label for="rt_name">Name</label><input id="rt_name" required value="${esc(r.name || '')}" placeholder="e.g. CHS Ag Services"></div>
+    <div><label for="rt_town">Location</label><input id="rt_town" value="${esc(r.town || '')}" placeholder="e.g. Wahpeton"></div>
+    <div><label for="rt_phone">Main phone</label><input id="rt_phone" inputmode="tel" value="${esc(r.phone || '')}"></div></div>
+    <label style="margin-top:12px">Sells</label><div class="row">${SELLS.map(w => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="rt-sell" value="${esc(w)}" ${(r.sells || []).includes(w) ? 'checked' : ''}> ${esc(w)}</label>`).join('')}</div>
+    <label style="margin-top:12px">Reps</label><div id="repList">${(r.reps?.length ? r.reps : [{}]).map(repRow).join('')}</div><button type="button" class="btn sm" data-act="repAdd">+ Add a rep</button>
+    <label for="rt_notes" style="margin-top:12px">Notes</label><textarea id="rt_notes">${esc(r.notes || '')}</textarea>
+    <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save retailer</button><button class="btn" type="button" data-act="retailersPage">Cancel</button>
+    ${view.id ? `<button class="btn warn" type="button" data-act="delRetailer" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'RT' + view.id ? 'Tap again to delete' : 'Delete'}</button>` : ''}</div></form>`;
+}
+function saveRetailer() {
+  const g = k => document.getElementById('rt_' + k)?.value.trim() || '', base = view.id ? retailers.get(view.id) : { id: uid() };
+  const o = { ...base, name: g('name'), town: g('town'), phone: g('phone'), notes: g('notes'), sells: [...document.querySelectorAll('.rt-sell:checked')].map(c => c.value),
+    reps: [...document.querySelectorAll('.reprow')].map(r => Object.fromEntries(['name', 'handles', 'phone', 'email'].map(k => [k, r.querySelector('.rp-' + k).value.trim()]))).filter(p => p.name || p.phone || p.email) };
+  if (!o.name) { toast('Name the retailer'); return; }
+  put('retailers', o); toast('Retailer saved'); go(view.back || { name: 'retailers' });
+}
+
 /* ---------- Farm details: row widths, seeding rates, equipment… per farm (or the whole operation) ---------- */
-const FD_TEXT = [['planter', 'Planter / drill'], ['sprayer', 'Sprayer (boom width, tank size)'], ['applicator', 'Who applies'], ['tillage', 'Tillage system'], ['drainage', 'Drainage / irrigation'], ['retailer', 'Retailers / co-ops (one per line, with what they buy there)'], ['reps', 'Seed and chemical reps (one per line)'], ['access', 'Access notes (gate codes, way in, parking)'], ['notes', 'Other notes']];
+const FD_TEXT = [['applicator', 'Who applies'], ['tillage', 'Tillage system'], ['drainage', 'Drainage / irrigation'], ['access', 'Access notes (gate codes, way in, parking)'], ['notes', 'Other notes']];
+const FD_OLD = [['planter', 'Planter / drill (older note)'], ['sprayer', 'Sprayer (older note)'], ['retailer', 'Retailers (older note)'], ['reps', 'Reps (older note)']];
 const FD_CROPS = () => cropKeys().filter(k => k !== 'fallow');
 // A farm's details, with anything blank filled from the whole operation's.
 function farmInfo(g, farm) {
@@ -1192,6 +1244,8 @@ function farmInfo(g, farm) {
   Object.entries(b).forEach(([k, v]) => { if (v && typeof v !== 'object') o[k] = v; });
   o.rows = { ...(a.rows || {}), ...Object.fromEntries(Object.entries(b.rows || {}).filter(([, v]) => v)) };
   o.seed = { ...(a.seed || {}), ...Object.fromEntries(Object.entries(b.seed || {}).filter(([, v]) => v)) };
+  o.equip = [...(a.equip || []), ...(b.equip || [])];
+  const bb = b.buys || []; o.buys = [...bb, ...(a.buys || []).filter(x => !bb.some(y => y.retailerId === x.retailerId))];
   return o;
 }
 const TILE = ['', 'Pattern tiled', 'Partly tiled', 'Random / spot tile', 'No tile', 'Not sure'];
@@ -1215,7 +1269,9 @@ function fieldDetailsSec(f) {
 }
 const rowWidthOf = (f, crop) => num(farmInfoOf(f).rows?.[crop]);
 const fdLines = d => [...FD_CROPS().filter(k => d.rows?.[k] || d.seed?.[k]).map(k => `<div><dt>${esc(cropLabel(k))}</dt><dd>${[d.rows?.[k] ? `${esc(d.rows[k])} in rows` : '', d.seed?.[k] ? `seeded ${esc(d.seed[k])}` : ''].filter(Boolean).join(' · ')}</dd></div>`),
-  ...FD_TEXT.filter(([k]) => d[k]).map(([k, l]) => `<div><dt>${esc(l.split(' (')[0])}</dt><dd style="white-space:pre-wrap">${esc(d[k])}</dd></div>`)].join('');
+  ...((d.equip || []).length ? [`<div style="grid-column:1/-1"><dt>Equipment</dt><dd>${d.equip.map(e => `<div><b>${esc(e.type)}</b>: ${esc(eqLine(e))}</div>`).join('')}</dd></div>`] : []),
+  ...((d.buys || []).length ? [`<div style="grid-column:1/-1"><dt>Buys from</dt><dd>${d.buys.map(b => `<div>${esc(buyLine(b))}</div>`).join('')}</dd></div>`] : []),
+  ...[...FD_TEXT, ...FD_OLD].filter(([k]) => d[k]).map(([k, l]) => `<div><dt>${esc(l.split(' (')[0])}</dt><dd style="white-space:pre-wrap">${esc(d[k])}</dd></div>`)].join('');
 function farmDetailsSec(g) {
   if (!staff()) return '';
   const keys = ['*', ...(g.farms || [])];
@@ -1233,13 +1289,19 @@ function farmForm() {
   <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Row width (in)</th><th>Usual seeding rate</th></tr></thead><tbody>${FD_CROPS().map(c => `<tr><td><b>${esc(cropLabel(c))}</b></td>
     <td><input class="fd-row" data-crop="${c}" inputmode="decimal" value="${esc(d.rows?.[c] || '')}" placeholder="${esc(base.rows?.[c] || (c === 'sugarbeet' ? 'e.g. 22' : ['wheat', 'canola'].includes(c) ? 'e.g. 7.5' : 'e.g. 30'))}" style="width:100px"></td>
     <td><input class="fd-seed" data-crop="${c}" value="${esc(d.seed?.[c] || '')}" placeholder="${esc(base.seed?.[c] || (c === 'corn' ? 'e.g. 32,000 seeds/ac' : c === 'soybean' ? 'e.g. 140,000 seeds/ac' : c === 'wheat' ? 'e.g. 1.4 million/ac' : ''))}"></td></tr>`).join('')}</tbody></table></div>
+  ${fl ? '' : `<h3 style="font-size:20px;margin:16px 0 4px">Equipment</h3>${k !== '*' ? '<p class="small muted" style="margin:0 0 6px">The whole operation\'s equipment is included; add only what\'s specific to this farm.</p>' : ''}
+    <div id="eqList">${(d.equip || []).map(eqRow).join('')}</div><button type="button" class="btn sm" data-act="eqAdd">+ Add equipment</button>
+    <h3 style="font-size:20px;margin:16px 0 4px">Retailers they buy from</h3>${retailers.size ? '' : '<p class="small muted" style="margin:0 0 6px">Add retailers first: Growers → Retailers.</p>'}
+    <div id="buyList">${(d.buys || []).map(buyRow).join('')}</div><div class="row"><button type="button" class="btn sm" data-act="buyAdd">+ Add a retailer</button><button type="button" class="btn sm" data-act="retailersPage">Manage retailers</button></div>
+    ${FD_OLD.some(([f]) => d[f]) ? `<div class="grid" style="margin-top:10px">${FD_OLD.filter(([f]) => d[f]).map(([f, l]) => `<div style="grid-column:1/-1"><label for="fd_${f}">${l} <span class="muted">(clear it once moved above)</span></label><textarea id="fd_${f}" rows="2">${esc(d[f])}</textarea></div>`).join('')}</div>` : ''}`}
   <div class="grid" style="margin-top:12px">${FD_TEXT.map(([f, l]) => `<div ${['access', 'notes', 'reps', 'retailer'].includes(f) ? 'style="grid-column:1/-1"' : ''}><label for="fd_${f}">${l}</label>${['access', 'notes', 'reps', 'retailer'].includes(f) ? `<textarea id="fd_${f}" rows="2" placeholder="${esc(base[f] || (f === 'retailer' ? 'e.g. CHS Ag Services: chemical, fertilizer\nCentra Sota: seed' : ''))}">${esc(d[f] || '')}</textarea>` : `<input id="fd_${f}" value="${esc(d[f] || '')}" placeholder="${esc(base[f] || '')}">`}</div>`).join('')}</div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">${fl ? 'Save field details' : 'Save farm details'}</button><button class="btn" type="button" data-act="${fl ? 'field' : 'grower'}" data-id="${esc(fl ? fl.id : view.gid)}">Cancel</button></div></form>`;
 }
 function saveFarm() {
   const fl = view.fid ? fields.get(view.fid) : null, g = growerRecs.get(view.gid);
   const pick = cls => Object.fromEntries([...document.querySelectorAll(cls)].map(x => [x.dataset.crop, x.value.trim()]).filter(([, v]) => v));
-  const d = { rows: pick('.fd-row'), seed: pick('.fd-seed'), ...Object.fromEntries(FD_TEXT.map(([f]) => [f, document.getElementById('fd_' + f)?.value.trim() || '']).filter(([, v]) => v)) };
+  const d = { rows: pick('.fd-row'), seed: pick('.fd-seed'), ...Object.fromEntries([...FD_TEXT, ...FD_OLD].map(([f]) => [f, document.getElementById('fd_' + f)?.value.trim() || '']).filter(([, v]) => v)) };
+  if (!fl) { d.equip = readEq(); d.buys = readBuys(); }
   if (Object.values(d.rows).some(v => num(v) == null)) { toast('Row widths should be numbers (inches)'); return; }
   if (fl) { ['tile', ...FLD_TEXT.map(x => x[0])].forEach(f => { const v = document.getElementById('fd_' + f)?.value.trim(); if (v) d[f] = v; }); put('fields', { ...fl, details: d }); toast('Field details saved'); go({ name: 'field', id: fl.id }); return; }
   if (!g) return;
@@ -2544,7 +2606,7 @@ function growersView() {
   const all = growerList(), gl = all.filter(g => !g.inactive), past = all.filter(g => g.inactive);
   const sum = g => { const fs = growerFields(g.id); const ac = Math.round(fs.reduce((t, f) => t + (+f.acres || 0), 0)); const crops = {}; fs.forEach(f => { const c = cropLabel(cropOf(f)); if (c) crops[c] = (crops[c] || 0) + (+f.acres || 0); }); return { n: fs.length, ac, crops: Object.entries(crops).sort((a, b) => b[1] - a[1]).map(([c, a]) => `${c} ${Math.round(a)} ac`).join(' · ') }; };
   const portal = gid => [...members.values()].filter(m => m.role === 'grower' && m.growerId === gid).length;
-  return `<div class="title"><h2>Growers</h2><div class="row">${seasonSel('fy')}${isBoss() ? '<button class="btn" data-act="billing">Activity log</button>' : ''}<button class="btn go" data-act="newGrower">+ Add grower</button></div></div>
+  return `<div class="title"><h2>Growers</h2><div class="row">${seasonSel('fy')}${isBoss() ? '<button class="btn" data-act="billing">Activity log</button>' : ''}<button class="btn" data-act="retailersPage">Retailers</button><button class="btn go" data-act="newGrower">+ Add grower</button></div></div>
   <div class="list">${gl.map(g => { const x = sum(g), pa = portal(g.id); return `<button class="item" data-act="grower" data-id="${esc(g.id)}"><div><h3>${esc(g.name)}</h3>
     <div class="small muted">${x.n} field${x.n === 1 ? '' : 's'} · ${x.ac.toLocaleString()} ac${(g.farms || []).length ? ' · ' + esc(g.farms.join(', ')) : ''}</div>
     ${x.crops ? `<div class="small">${season}: ${esc(x.crops)}</div>` : ''}</div>${pa ? `<span class="pill p-none">HCC Connect · ${pa}</span>` : ''}</button>`; }).join('') || '<div class="empty"><h2>No current growers</h2><p class="muted">Add a grower, or give a field a grower name and a record is made for you.</p></div>'}</div>
@@ -2739,6 +2801,14 @@ const acts = {
   plWeedsSeen: () => { readPlan(); const d = pldraft, fl = d.fieldIds.map(id => fields.get(id)).filter(Boolean); d.weeds = weedsSeen(fl.length ? fl : growerFields(d.growerId), d.year).map(s => s.weed); render(); },
   printPlan: () => { readPlan(); document.body.classList.toggle('hidecost', !confirm('Show costs on the printout? (OK = show, Cancel = hide)')); setTimeout(() => { print(); document.body.classList.remove('hidecost'); }, 50); },
   plToRec: k => { const d = readPlan(), ps = d.passes[+k]; rdraft = { id: uid(), kind: 'rec', _for: 'new', date: today(), growerId: d.growerId, fieldIds: [...d.fieldIds], title: `${ps.name}: ${d.name}`, mix: { name: `${d.name} · ${ps.name}`, carrier: '', items: ps.items.map(i => ({ ...i })), crop: d.crop } }; rdraft.rec = mixWording(rdraft.mix); go({ name: 'recForm' }); },
+  eqAdd: () => document.getElementById('eqList').insertAdjacentHTML('beforeend', eqRow({})),
+  eqDel: (_, b) => b.closest('.eqrow').remove(),
+  buyAdd: () => document.getElementById('buyList').insertAdjacentHTML('beforeend', buyRow({})),
+  buyDel: (_, b) => b.closest('.buyrow').remove(),
+  retailersPage: () => go({ name: 'retailers' }), growersPage: () => go({ name: 'growers' }),
+  newRetailer: () => go({ name: 'retailerForm' }), editRetailer: id => go({ name: 'retailerForm', id }),
+  repAdd: () => document.getElementById('repList').insertAdjacentHTML('beforeend', repRow({})), repDel: (_, b) => b.closest('.reprow').remove(),
+  delRetailer: id => { if (armed !== 'RT' + id) { armed = 'RT' + id; render(); return; } del('retailers', id); toast('Retailer deleted'); go({ name: 'retailers' }); },
   editLayer: id => go({ name: 'layerForm', id }),
   delLayer: id => { if (armed !== 'L' + id) { armed = 'L' + id; render(); return; } const l = layers.get(id); del('layers', id); layerOn.delete(id); if (aligning?.id === id) aligning = null; toast('Map deleted'); go({ name: 'field', id: l?.fieldId }); },
   alStart: id => { const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
@@ -2826,6 +2896,7 @@ document.addEventListener('submit', e => {
   else if (id === 'fdform') saveFarm();
   else if (id === 'lform') saveLayer();
   else if (id === 'plform') savePlan();
+  else if (id === 'rtform') saveRetailer();
   else if (id === 'xform') saveMix();
   else if (id === 'rform') saveRec();
   else if (id === 'cform') saveCnote();
@@ -2868,6 +2939,7 @@ app.addEventListener('change', async e => {
     else if (t.id === 'pl_crop') d.passes.forEach(ps => ps.items = ps.items.map(i => ({ ...planSnap(i, d), rate: i.rate })));
     render(); return;
   }
+  if (e.target.classList.contains('by-ret')) { const r = e.target.closest('.buyrow'), b = { id: r.dataset.id, retailerId: e.target.value, rep: r.querySelector('.by-rep').value, what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) }; r.outerHTML = buyRow(b); return; }
   if (id === 'set_myname') { try { localStorage.setItem('fs:myname', e.target.value.trim()); } catch {} toast('Saved'); return; }
   if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
   if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
@@ -2970,7 +3042,7 @@ function subscribeAll() {
   }
   subs.push(store.subscribe('fields', onData('fields', fields), err), store.subscribe('visits', onData('visits', visits), err), store.subscribe('growers', onData('growers', growerRecs), e => { loaded.growers = true; fromServer.growers = false; if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('Grower records need the new Firebase rules — see the update steps'); }));
   // Products and tank mixes: everyone on the team uses them; only you change them.
-  subs.push(store.subscribe('layers', onData('layers', layers), () => {}), store.subscribe('products', onData('products', products), () => {}), store.subscribe('varieties', onData('varieties', varieties), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}), store.subscribe('recs', onData('recs', recs), () => {}), store.subscribe('cropnotes', onData('cropnotes', cnotes), () => {}));
+  subs.push(store.subscribe('retailers', onData('retailers', retailers), () => {}), store.subscribe('layers', onData('layers', layers), () => {}), store.subscribe('products', onData('products', products), () => {}), store.subscribe('varieties', onData('varieties', varieties), () => {}), store.subscribe('mixes', onData('mixes', mixes), () => {}), store.subscribe('recs', onData('recs', recs), () => {}), store.subscribe('cropnotes', onData('cropnotes', cnotes), () => {}));
   if (store.mode === 'cloud' ? me.role === 'owner' : true) subs.push(store.subscribe('activities', onData('activities', activities), () => {}), store.subscribe('plans', onData('plans', plans), () => {}), store.subscribe('prices', onData('prices', prices), () => {}));
   // Scouts only get the watch-outs; the rest of the journal is yours alone.
   subs.push(store.subscribe('notes', onData('notes', notes), e => { if (e?.code === 'permission-denied' && loaded.fields && !denied) toast('The journal needs the updated Firebase rules — see the update steps'); }, me.role === 'owner' ? [] : [['watch', '==', true]]));
