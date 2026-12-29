@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29c'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29d'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1187,10 +1187,27 @@ function sendBox(v) {
 const EQ_TYPES = { 'Power units': ['Tractor', 'Self-propelled sprayer', 'Combine', 'Swather / windrower', 'Floater / spreader truck'], Implements: ['Planter', 'Drill / air seeder', 'Pull-type sprayer', 'Tillage', 'Strip-till bar', 'Fertilizer / NH3 applicator', 'Beet harvester', 'Beet defoliator', 'Other'] };
 const SELLS = ['Seed', 'Chemical', 'Fertilizer', 'Custom application', 'Agronomy / scouting', 'Soil sampling', 'Fuel', 'Equipment'];
 const locsOf = r => r?.locations?.length ? r.locations : r?.town || r?.phone ? [{ id: 'main', town: r.town || '', phone: r.phone || '' }] : [];
+/* Addresses: Street / Address line 2 / City, State, Zip. Older single-line addresses go in Street. */
+const ADDR = ['street', 'line2', 'city', 'state', 'zip'];
+const addrOf = (o, k = 'address') => { const a = o?.[k]; return a && typeof a === 'object' ? a : { street: typeof a === 'string' ? a : '', city: o?.town || '' }; };
+const cityLine = a => [[a.city, a.state].filter(Boolean).join(', '), a.zip].filter(Boolean).join(' ');
+const addrLines = a => [a.street, a.line2, cityLine(a)].filter(Boolean);
+const addrHtml = a => addrLines(a).map(esc).join('<br>');
+// Address boxes, by id prefix (grower form) or by class (repeating rows).
+function addrInputs(a, pre, byClass) {
+  const at = k => byClass ? `class="${pre}${k}"` : `id="${pre}${k}"`, lab = (k, t) => byClass ? '' : `<label for="${pre}${k}">${t}</label>`;
+  return `<div class="addr" style="grid-column:1/-1">${byClass ? '' : '<label>Address</label>'}
+    <input ${at('street')} value="${esc(a.street || '')}" placeholder="Street" aria-label="Street" autocomplete="address-line1">
+    <input ${at('line2')} value="${esc(a.line2 || '')}" placeholder="Address line 2 (optional)" aria-label="Address line 2" autocomplete="address-line2" style="margin-top:4px">
+    <div class="addr3" style="margin-top:4px"><input ${at('city')} value="${esc(a.city || '')}" placeholder="City" aria-label="City" autocomplete="address-level2"><input ${at('state')} value="${esc(a.state || '')}" placeholder="State" aria-label="State" maxlength="2" style="text-transform:uppercase" autocomplete="address-level1"><input ${at('zip')} value="${esc(a.zip || '')}" placeholder="Zip" aria-label="Zip" inputmode="numeric" autocomplete="postal-code"></div></div>`;
+}
+const readAddr = (get) => { const a = Object.fromEntries(ADDR.map(k => [k, get(k)])); a.state = a.state.toUpperCase(); return ADDR.some(k => a[k]) ? a : null; };
 const mainLoc = r => { const l = locsOf(r); return l.find(x => x.id === r?.mainLoc) || l[0] || null; };
-const locSummary = r => { const l = locsOf(r), m = mainLoc(r); return m ? `${m.town || locName(m)}${l.length > 1 ? ` +${l.length - 1} more` : ''}` : ''; };
-const locName = l => [l.town, l.address].filter(Boolean).join(', ') || 'Location';
-const locRow = (l = {}, main = false) => `<div class="row locrow" data-id="${esc(l.id || uid())}" style="margin:4px 0"><label title="Main location" style="display:flex;gap:4px;align-items:center;margin:0;color:inherit;font-weight:500"><input type="radio" name="lc-main" class="lc-main" ${main ? 'checked' : ''}> Main</label><input class="lc-town" value="${esc(l.town || '')}" placeholder="Town, e.g. Wahpeton" style="flex:1 1 150px" aria-label="Town"><input class="lc-address" value="${esc(l.address || '')}" placeholder="Address" style="flex:2 1 200px" aria-label="Address"><input class="lc-phone" value="${esc(l.phone || '')}" placeholder="Phone" inputmode="tel" style="flex:1 1 130px" aria-label="Phone"><input class="lc-notes" value="${esc(l.notes || '')}" placeholder="Notes, e.g. chemical warehouse" style="flex:2 1 180px" aria-label="Notes"><button type="button" class="btn sm warn" data-act="locDel" aria-label="Remove location">×</button></div>`;
+const locSummary = r => { const l = locsOf(r), m = mainLoc(r); return m ? `${locCity(m) || locName(m)}${l.length > 1 ? ` +${l.length - 1} more` : ''}` : ''; };
+const locCity = l => addrOf(l).city || l.town || '';
+const locName = l => { const a = addrOf(l); return [a.city || l.town, a.state].filter(Boolean).join(', ') || a.street || 'Location'; };
+const locRow = (l = {}, main = false) => `<div class="locrow" data-id="${esc(l.id || uid())}" style="border-top:1px dashed var(--line);padding:8px 0"><div class="row" style="justify-content:space-between"><label title="Main location" style="display:flex;gap:6px;align-items:center;margin:0;color:inherit;font-weight:600"><input type="radio" name="lc-main" class="lc-main" ${main ? 'checked' : ''}> Main location</label><button type="button" class="btn sm warn" data-act="locDel" aria-label="Remove location">×</button></div>
+  ${addrInputs(addrOf(l), 'lc-', true)}<div class="row" style="margin-top:4px"><input class="lc-phone" value="${esc(l.phone || '')}" placeholder="Phone" inputmode="tel" style="flex:1 1 140px" aria-label="Phone"><input class="lc-notes" value="${esc(l.notes || '')}" placeholder="Notes, e.g. chemical warehouse" style="flex:2 1 200px" aria-label="Notes"></div></div>`;
 const retailerList = () => [...retailers.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 const eqLine = e => [e.make, e.model].filter(Boolean).join(' ') + (e.size ? ` · ${e.size}` : '') + (e.details ? ` · ${e.details}` : '');
 const buyLine = b => { const r = retailers.get(b.retailerId), lc = locsOf(r).find(l => l.id === b.locId); return `${r ? r.name : b.name || 'Retailer'}${lc && locsOf(r).length > 1 ? ` – ${locName(lc)}` : ''}${(b.what || []).length ? ` (${b.what.join(', ')})` : ''}${b.rep ? ` · rep ${b.rep}` : ''}`; };
@@ -1234,7 +1251,7 @@ function retailerForm() {
 }
 function saveRetailer() {
   const g = k => document.getElementById('rt_' + k)?.value.trim() || '', base = view.id ? retailers.get(view.id) : { id: uid() };
-  const locations = [...document.querySelectorAll('.locrow')].map(r => ({ id: r.dataset.id, ...Object.fromEntries(['town', 'address', 'phone', 'notes'].map(k => [k, r.querySelector('.lc-' + k).value.trim()])) })).filter(l => l.town || l.address || l.phone || l.notes);
+  const locations = [...document.querySelectorAll('.locrow')].map(r => { const q = k => r.querySelector('.lc-' + k)?.value.trim() || '', ad = readAddr(q); return { id: r.dataset.id, ...(ad ? { address: ad } : {}), town: ad?.city || '', phone: q('phone'), notes: q('notes') }; }).filter(l => l.address || l.phone || l.notes);
   const mr = [...document.querySelectorAll('.locrow')].find(r => r.querySelector('.lc-main')?.checked), mainId = locations.some(l => l.id === mr?.dataset.id) ? mr.dataset.id : locations[0]?.id || '';
   const o = { ...base, name: g('name'), town: locations.find(l => l.id === mainId)?.town || '', locations, mainLoc: mainId, phone: g('phone'), notes: g('notes'), sells: [...document.querySelectorAll('.rt-sell:checked')].map(c => c.value),
     reps: [...document.querySelectorAll('.reprow')].map(r => Object.fromEntries(['name', 'handles', 'phone', 'email'].map(k => [k, r.querySelector('.rp-' + k).value.trim()]))).filter(p => p.name || p.phone || p.email) };
@@ -2641,7 +2658,7 @@ function growerView() {
   <div class="sec"><dl class="facts">
     <div><dt>Phone</dt><dd>${g.phone ? `<a href="tel:${esc(tel)}">${esc(g.phone)}</a>` : '—'}</dd></div>
     <div><dt>Email</dt><dd>${g.email ? `<a href="mailto:${esc(g.email)}">${esc(g.email)}</a>` : '—'}</dd></div>
-    <div><dt>Address</dt><dd>${esc(g.address || '—')}</dd></div>
+    <div><dt>Address</dt><dd>${addrHtml(addrOf(g)) || '—'}</dd></div>
   </dl>${g.notes ? `<p style="margin:12px 0 0;white-space:pre-wrap">${esc(g.notes)}</p>` : ''}</div>
   ${fs.length ? '<div class="sec"><h2>Fields</h2><div id="gmap" class="lmap" style="margin-bottom:12px"></div><div class="list">' + fs.map(fieldRow).join('') + '</div></div>' : `<div class="sec"><h2>Fields</h2><p class="muted" style="margin:0">No fields yet. Pick ${esc(g.name)} as the grower when you add or edit a field.</p></div>`}
   ${farmDetailsSec(g)}
@@ -2656,7 +2673,8 @@ function growerForm() {
   const nf = view.id ? growerFields(view.id).length : 0;
   return `<div class="title"><h2>${view.id ? 'Edit grower' : 'New grower'}</h2></div>
   <form id="gform" class="sec"><div class="grid">
-    ${inp('name', 'Grower or operation name', 'text', 'required')}${inp('phone', 'Phone', 'tel')}${inp('email', 'Email', 'email')}${inp('address', 'Address')}${inp('farms', 'Farms (separate with commas)')}
+    ${inp('name', 'Grower or operation name', 'text', 'required')}${inp('phone', 'Phone', 'tel')}${inp('email', 'Email', 'email')}${inp('farms', 'Farms (separate with commas)')}
+    ${addrInputs(addrOf(g), 'g_a_')}
   </div>
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="g_current" ${g.inactive ? '' : 'checked'}> Current client (untick for a past grower: everything stays on file, but their fields leave the map and lists)</label>
   <div style="margin-top:12px"><label for="g_notes">Notes</label><textarea id="g_notes">${esc(g.notes || '')}</textarea></div>
@@ -2666,7 +2684,7 @@ function growerForm() {
 function saveGrower() {
   const v = k => document.getElementById('g_' + k).value.trim();
   const base = view.id ? growerRecs.get(view.id) : { id: uid(), created: today() };
-  const o = { ...base, name: v('name'), phone: v('phone'), email: v('email').toLowerCase(), address: v('address'), farms: v('farms').split(',').map(x => x.trim()).filter(Boolean), notes: v('notes') };
+  const o = { ...base, name: v('name'), phone: v('phone'), email: v('email').toLowerCase(), address: readAddr(k => v('a_' + k)) || '', farms: v('farms').split(',').map(x => x.trim()).filter(Boolean), notes: v('notes') };
   if (!o.name) { toast('Give the grower a name'); return; }
   if (!document.getElementById('g_current').checked) { if (!o.inactive) o.lastSeason = season; o.inactive = true; } else { delete o.inactive; delete o.lastSeason; }
   const clash = [...growerRecs.values()].find(x => x.id !== o.id && (x.name || '').toLowerCase() === o.name.toLowerCase());
