@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29o'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29p'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -472,7 +472,7 @@ function field() {
     ${c ? `<a class="btn sm" href="${gdir(c.lat, c.lng)}" target="_blank" rel="noopener">Directions ↗</a>` : ''}
     ${polys.length ? `<button class="btn sm" data-act="dlBoundary" data-id="${esc(f.id)}">Export</button>${S ? `<button class="btn sm warn" data-act="rmBoundary" data-id="${esc(f.id)}">${armed === 'b' + f.id ? 'Tap again to remove' : 'Remove'}</button>` : ''}` : ''}</div></div>
     ${pending ? chooser() : ''}
-    ${polys.length || c ? '<div id="fmap" class="lmap"></div>' + layersSec(f) : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
+    ${polys.length || c ? alignBar(f) + '<div id="fmap" class="lmap"></div>' + layersSec(f) : !S ? '<p class="small muted" style="margin:0">No boundary on file yet.</p>' : `<p class="small muted" style="margin:0">No boundary yet. Draw it on the aerial map, drive it with Record drive, or import a file (${FORMATS}).</p>`}
   </div>
   ${S ? fieldJournal(f) : ''}
   ${fieldUseSec(f)}
@@ -1681,12 +1681,16 @@ function alignHandles(m, ov) {
   const norm = () => { const [[a, b], [c, d]] = aligning.b; aligning.b = [[Math.min(a, c), Math.min(b, d)], [Math.max(a, c), Math.max(b, d)]]; set(); };
   [nw, se].forEach(k => k.on('dragend', norm)); mv.on('dragend', set);
 }
+function alignBar(f) {
+  const l = aligning && layers.get(aligning.id); if (!l || l.fieldId !== f.id) return '';
+  return `<div class="alignbar"><div><b>Lining up "${esc(l.name)}"</b><div class="small">Drag ↖ and ↘ to stretch it and ✥ to move it until the field on the picture sits on the boundary.</div></div>
+    <div class="row"><label class="small" style="margin:0;color:inherit;display:flex;gap:6px;align-items:center">Fade <input type="range" id="al_op" min="0.2" max="1" step="0.05" value="${aligning.op ?? l.op ?? .7}" style="width:130px"></label><button class="btn sm" data-act="alFit">Start over</button>
+    <span style="flex:1"></span><button class="btn sm" data-act="alCancel">Cancel lining up</button><button class="btn sm go" data-act="alSave">Done, save position</button></div></div>`;
+}
 function layersSec(f) {
   const l = fieldLayers(f.id), boss = isBoss();
   if (!l.length && !boss) return '';
   return `<div class="layers" style="margin-top:10px">
-  ${aligning && layers.get(aligning.id)?.fieldId === f.id ? `<div class="banner" style="margin:0 0 8px;border-color:var(--g2)"><b>Line up "${esc(layers.get(aligning.id).name)}"</b><p class="small" style="margin:4px 0 6px">Drag ↖ and ↘ to stretch it, ✥ to move it, until the field on the picture sits on the boundary. Fade it to see the aerial underneath.</p>
-    <div class="row"><label class="small" style="margin:0;color:inherit">Fade <input type="range" id="al_op" min="0.2" max="1" step="0.05" value="${aligning.op ?? layers.get(aligning.id).op ?? .7}" style="width:140px;vertical-align:middle"></label><button class="btn sm" data-act="alFit">Reset to field</button><span style="flex:1"></span><button class="btn sm" data-act="alCancel">Cancel</button><button class="btn sm go" data-act="alSave">Save position</button></div></div>` : ''}
   <div class="row" style="justify-content:space-between"><b>Map layers</b>${boss ? fileBtn('lfile', busy === 'Reading map…' ? busy : '+ Add a map', 'btn sm', 'multiple accept=".zip,.shp,.dbf,.prj,.shx,.kml,.kmz,.geojson,.json,.pdf,.png,.jpg,.jpeg,.webp,.heic"') : ''}</div>
   ${l.length ? `<div class="list" style="margin-top:6px">${l.map(x => { const on = layerOn.has(x.id), st = on && x.type === 'vector' ? layerStyle(x, featsOf(x)) : null;
     return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between"><label style="display:flex;gap:8px;align-items:center;margin:0;color:inherit;font-weight:600"><input type="checkbox" class="l-on" data-id="${esc(x.id)}" ${on ? 'checked' : ''} style="width:20px;height:20px"> ${esc(x.name)}</label>
@@ -1705,9 +1709,11 @@ function layerForm() {
     ${l.type === 'vector' ? `<div><label for="l_attr">Color by</label><select id="l_attr"><option value="">One color</option>${keys.map(k => `<option ${k === l.attr ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>`
       : `<div><label for="l_op">Fade (0.2 to 1)</label><input id="l_op" type="number" min="0.2" max="1" step="0.05" value="${esc(l.op ?? .7)}"></div>`}</div>
     ${l.keyImg ? `<div style="margin-top:10px"><label>Legend (key)</label><img src="${l.keyImg}" alt="Legend" style="max-width:260px;border:1px solid var(--line);border-radius:6px;display:block"><label style="display:flex;gap:8px;align-items:center;margin-top:6px;color:inherit;font-weight:500"><input type="checkbox" id="l_nokey"> Remove this legend</label></div>` : ''}
-    <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save</button>${l.type === 'image' ? `<button class="btn" type="button" data-act="alStart" data-id="${esc(l.id)}">Line up on the map</button>` : ''}<button class="btn" type="button" data-act="field" data-id="${esc(l.fieldId)}">Cancel</button>
+    ${l.type === 'image' ? `<div style="margin-top:14px"><label>Position on the field</label><button class="btn" type="button" data-act="alStart" data-id="${esc(l.id)}">Line up on the map…</button><span class="small muted" style="margin-left:8px">Saves the changes above first.</span></div>` : ''}
+    <div class="row" style="margin-top:18px;border-top:1px solid var(--line);padding-top:12px"><button class="btn go" type="submit">Save changes</button><button class="btn" type="button" data-act="field" data-id="${esc(l.fieldId)}">Cancel</button>
     <button class="btn warn" type="button" data-act="delLayer" data-id="${esc(l.id)}" style="margin-left:auto">${armed === 'L' + l.id ? 'Tap again to delete' : 'Delete map'}</button></div></form>`;
 }
+function saveLayerQuiet() { const l = layers.get(view.id), g = k => document.getElementById('l_' + k)?.value.trim() ?? ''; if (!l) return; const o = { ...l, name: g('name') || l.name, kind: g('kind'), year: g('year') }; if (l.type === 'image') o.op = Math.min(1, Math.max(.2, num(g('op')) ?? .7)); if (document.getElementById('l_nokey')?.checked) delete o.keyImg; put('layers', o); }
 function saveLayer() {
   const l = layers.get(view.id), g = k => document.getElementById('l_' + k)?.value.trim() ?? '';
   const o = { ...l, name: g('name') || l.name, kind: g('kind'), year: g('year') };
@@ -3203,7 +3209,7 @@ const acts = {
   scanView: id => { const d = scanCache.get(id); if (!d) return; const o = document.createElement('div'); o.className = 'scanview'; o.innerHTML = `<img src="${d}" alt="Scanned page"><button class="btn" type="button">Close</button>`; o.addEventListener('click', () => o.remove()); document.body.appendChild(o); },
   editLayer: id => go({ name: 'layerForm', id }),
   delLayer: id => { if (armed !== 'L' + id) { armed = 'L' + id; render(); return; } const l = layers.get(id); del('layers', id); layerOn.delete(id); if (aligning?.id === id) aligning = null; toast('Map deleted'); go({ name: 'field', id: l?.fieldId }); },
-  alStart: id => { const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
+  alStart: id => { if (view.name === 'layerForm' && document.getElementById('lform')) saveLayerQuiet(); const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
   alFit: () => { const l = layers.get(aligning?.id); if (!l) return; const im = new Image(); im.onload = () => { aligning.b = fieldBounds(fields.get(l.fieldId), im.width / im.height); render(); }; im.src = l.img; },
   alCancel: () => { aligning = null; render(); },
   alSave: () => { const l = layers.get(aligning?.id); if (!l) return; put('layers', { ...l, b: aligning.b, op: aligning.op ?? l.op }); aligning = null; toast('Position saved'); render(); },
