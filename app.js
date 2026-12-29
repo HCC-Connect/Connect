@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29d'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29e'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,7 +96,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['fuAdd', 'fuDel', 'fuDone', 'scanDel', 'locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -1686,6 +1686,63 @@ function readPlan() {
 }
 function planSnap(i, d) { const f = fields.get(d.fieldIds[0]); return snapItem(i, d.crop, pickUse(products.get(i.productId), d.crop, f ? traitsOf(f, d.year) : [])); }
 function savePlan() { const d = readPlan(); if (!d.name) d.name = `${d.year} ${cropLabel(d.crop)} plan`; const { _for, ...o } = d; put('plans', o); toast('Plan saved'); pldraft = null; ptab = 'plans'; go({ name: 'planForm', id: o.id }); }
+/* ---------- Scanned notebook pages on journal notes ---------- */
+const scanCache = new Map();
+let nform = null;   // { key, id, scans, follow } while a note form is open
+// A "scanned" look: grayscale, paper stretched to white and pencil to dark.
+function enhancePage(c) {
+  const mx = 1700, sc = Math.min(1, mx / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc);
+  const x = o.getContext('2d'); x.drawImage(c, 0, 0, o.width, o.height);
+  // Even out shading: estimate the paper's brightness everywhere from a blurred small copy, then divide it out.
+  const sw = Math.max(8, Math.round(o.width / 28)), sh = Math.max(8, Math.round(o.height / 28)), sm = document.createElement('canvas'); sm.width = sw; sm.height = sh;
+  const sx = sm.getContext('2d'); sx.filter = 'blur(2px)'; sx.drawImage(o, 0, 0, sw, sh);
+  const bgc = document.createElement('canvas'); bgc.width = o.width; bgc.height = o.height; const bx = bgc.getContext('2d'); bx.imageSmoothingEnabled = true; bx.drawImage(sm, 0, 0, o.width, o.height);
+  const bg = bx.getImageData(0, 0, o.width, o.height).data, im = x.getImageData(0, 0, o.width, o.height), d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const y = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11, b = Math.max(40, bg[i] * .3 + bg[i + 1] * .59 + bg[i + 2] * .11);
+    const t = Math.max(0, Math.min(1, (y / b - .5) / (.9 - .5))), v = Math.round(255 * Math.pow(t, 1.8));
+    d[i] = d[i + 1] = d[i + 2] = v;
+  }
+  x.putImageData(im, 0, 0);
+  let q = .72, url = o.toDataURL('image/jpeg', q); while (url.length > LAYER_MAX && q > .35) { q -= .1; url = o.toDataURL('image/jpeg', q); }
+  return url;
+}
+async function scanFiles(files) {
+  const out = [];
+  for (const file of files) {
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+      const pdfjs = await import('./pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', import.meta.url).href;
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+      for (let k = 1; k <= Math.min(doc.numPages, 20); k++) { const pg = await doc.getPage(k), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: Math.min(4, 2000 / Math.max(v0.width, v0.height)) });
+        const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        await pg.render({ canvasContext: ctx, canvas: c, viewport: v }).promise; out.push(enhancePage(c)); }
+    } else { const b = await createImageBitmap(file), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); out.push(enhancePage(c)); }
+  }
+  return out;
+}
+async function addScans(files) {
+  if (!nform) return; const msg = document.getElementById('scanmsg'); if (msg) msg.textContent = ' Scanning…';
+  try { const pages = await scanFiles(files); for (const data of pages) { const id = uid(); await store.put('scans', { id, noteId: nform.id, data, created: new Date().toISOString() }); scanCache.set(id, data); nform.scans.push(id); }
+    toast(`${pages.length} page${pages.length === 1 ? '' : 's'} added`); }
+  catch (e) { toast('Could not read that: ' + (e.message || e)); }
+  if (msg) msg.textContent = ''; const box = document.getElementById('scanThumbs'); if (box) box.innerHTML = scanThumbs(nform.scans, true); fillScans();
+}
+const scanThumbs = (ids, edit) => (ids || []).map((id, k) => `<span class="scanth"><img data-scan="${esc(id)}" alt="Page ${k + 1}" data-act="scanView" data-id="${esc(id)}">${edit ? `<button type="button" class="btn sm warn" data-act="scanDel" data-id="${esc(id)}" aria-label="Remove page ${k + 1}">×</button>` : ''}</span>`).join('');
+async function fillScans() {
+  for (const img of document.querySelectorAll('img[data-scan]:not([src])')) { const id = img.dataset.scan; let d = scanCache.get(id);
+    if (!d) { try { d = (await store.get('scans', id))?.data; } catch {} if (d) scanCache.set(id, d); }
+    if (d) img.src = d; else img.alt = 'Page not available offline'; }
+}
+/* ---------- Meeting notes and follow-ups on notes ---------- */
+const MEET = ['Education / CE', 'Grower', 'Supplier / sales', 'Other'];
+const fuRow = (u = {}) => `<div class="row furow" data-id="${esc(u.id || uid())}" style="margin:4px 0"><input type="checkbox" class="fu-done" ${u.done ? 'checked' : ''} aria-label="Done"><input class="fu-text" value="${esc(u.text || '')}" placeholder="What needs more attention or research" style="flex:3 1 240px" aria-label="Follow-up"><input class="fu-due" type="date" value="${esc(u.due || '')}" style="flex:1 1 140px" aria-label="Due"><button type="button" class="btn sm warn" data-act="fuDel" aria-label="Remove">×</button></div>`;
+const readFu = () => [...document.querySelectorAll('.furow')].map(r => ({ id: r.dataset.id, text: r.querySelector('.fu-text').value.trim(), due: r.querySelector('.fu-due').value, done: r.querySelector('.fu-done').checked })).filter(u => u.text);
+const openFu = () => [...notes.values()].flatMap(n => (n.follow || []).filter(u => !u.done).map(u => ({ n, u }))).sort((a, b) => (a.u.due || '9999').localeCompare(b.u.due || '9999'));
+function noteFollowSec() {
+  const l = openFu(), t = today(); if (!l.length) return '';
+  return `<h2 style="font-size:24px;margin:22px 0 8px">From your notes <span class="small muted" style="font-weight:500">${l.length} open</span></h2><div class="list">${l.map(({ n, u }) => `<div class="item" style="cursor:default"><div><h3 style="font-size:18px">${esc(u.text)}</h3><div class="small muted"><a href="#" data-act="editNote" data-id="${esc(n.id)}">${esc(NOTE_KINDS[n.kind] || 'Note')} · ${esc(noteContext(n))}</a> · ${fmt(n.date)}</div></div>
+    <div class="row">${u.due ? `<span class="pill ${u.due < t ? 'p-treat' : u.due === t ? 'p-monitor' : 'p-new'}">${u.due < t ? 'Overdue · ' : u.due === t ? 'Today · ' : ''}${fmt(u.due)}</span>` : ''}<button class="btn sm" data-act="fuDone" data-id="${esc(n.id + '|' + u.id)}">Done</button></div></div>`).join('')}</div>`;
+}
 /* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
 const BD_FIRST = '2027';  // fields never driven are due this spring
 const bdOf = f => ({ last: f.bdrv?.last || '', every: +(f.bdrv?.every || 4) });
@@ -1752,7 +1809,7 @@ function follow() {
   <div class="list">${vs.map(v => { const od = v.followUp < t, due = v.followUp === t, f = fields.get(v.fieldId) || {};
     return `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(fname(v.fieldId))}</h3><div class="small muted">${esc(f.grower || '')} · last visit ${fmt(v.date)}${v.stage ? ' at ' + esc(v.stage) : ''}</div>
     <div class="small">${(v.obs || []).filter(o => o.issue).map(o => esc(o.issue)).join(', ') || 'Re-scout'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'} to re-check` : ''}</div></div>
-    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>'}</div>${staff() ? bdList() : ''}`;
+    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || ((isBoss() && openFu().length) ? '' : '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>')}</div>${isBoss() ? noteFollowSec() : ''}${staff() ? bdList() : ''}`;
 }
 
 /* ---------- Products and tank mixes ---------- */
@@ -2519,7 +2576,7 @@ function sample() {
 
 
 /* ---------- Journal: field, farm, variety and general notes (staff only) ---------- */
-const NOTE_KINDS = { field: 'Field journal', farm: 'Farm notes', variety: 'Variety notes', general: 'General notes' };
+const NOTE_KINDS = { field: 'Field journal', farm: 'Farm notes', variety: 'Variety notes', meeting: 'Meeting notes', general: 'General notes' };
 const noteList = pred => [...notes.values()].filter(pred).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || '').localeCompare(a.updated || ''));
 const watchOuts = fid => noteList(n => n.kind === 'field' && n.fieldId === fid && n.watch);
 const varietyKey = (crop, v) => `${crop || ''}|${(v || '').trim().toLowerCase()}`;
@@ -2527,20 +2584,23 @@ function noteContext(n) {
   if (n.kind === 'field') { const f = fields.get(n.fieldId); return f ? `${f.name}${f.grower ? ' · ' + f.grower : ''}` : '(deleted field)'; }
   if (n.kind === 'farm') { const g = growerRecs.get(n.growerId); return `${g?.name || '(deleted grower)'} · ${n.farm || 'Whole operation'}`; }
   if (n.kind === 'variety') return `${cropLabel(n.crop) || 'Crop'} · ${n.variety || ''}${n.rating ? ' · ' + '★'.repeat(n.rating) + '☆'.repeat(5 - n.rating) : ''}`;
+  if (n.kind === 'meeting') return [n.meetType, n.title, growerRecs.get(n.growerId)?.name].filter(Boolean).join(' · ') || 'Meeting';
   return n.title || 'General';
 }
 function noteCard(n, showCtx = true) {
   const long = (n.text || '').length > 420;
   return `<div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:start">
     <div>${showCtx ? `<div class="small muted">${esc(NOTE_KINDS[n.kind] || '')} · ${esc(noteContext(n))}</div>` : ''}
-      ${n.title && n.kind !== 'general' ? `<b>${esc(n.title)}</b>` : n.kind === 'general' && showCtx ? '' : n.title ? `<b>${esc(n.title)}</b>` : ''}
-      <div style="white-space:pre-wrap;margin-top:2px">${n.watch ? '<b style="color:var(--red)">⚠ Watch-out · </b>' : ''}${esc(long ? n.text.slice(0, 420) + '…' : n.text)}</div>
+      ${n.title && !['general', 'meeting'].includes(n.kind) ? `<b>${esc(n.title)}</b>` : ['general', 'meeting'].includes(n.kind) && showCtx ? '' : n.title ? `<b>${esc(n.title)}</b>` : ''}
+      <div style="white-space:pre-wrap;margin-top:2px">${n.watch ? '<b style="color:var(--red)">⚠ Watch-out · </b>' : ''}${esc(long ? n.text.slice(0, 420) + '…' : n.text || '')}</div>
+      ${(n.scans || []).length ? `<div class="scanrow">${scanThumbs(n.scans.slice(0, 4))}${n.scans.length > 4 ? `<span class="small muted">+${n.scans.length - 4} more</span>` : ''}</div>` : ''}
+      ${(n.follow || []).length ? `<div class="small" style="margin-top:4px">${n.follow.map(u => `<div>${u.done ? '☑' : '☐'} ${esc(u.text)}${u.due ? ` <span class="muted">· ${fmt(u.due)}</span>` : ''}</div>`).join('')}</div>` : ''}
       <div class="small muted" style="margin-top:4px">${n.visitId && visits.has(n.visitId) ? `<a href="#" data-act="report" data-id="${esc(n.visitId)}">From scouting visit</a> · ` : ''}${fmt(n.date)}${n.season ? ' · ' + esc(n.season) + ' season' : ''}${n.by ? ' · ' + esc(n.by) : ''}${(n.tags || []).length ? ' · ' + n.tags.map(t => '#' + esc(t)).join(' ') : ''}</div></div>
     ${isBoss() ? `<button class="btn sm" data-act="editNote" data-id="${esc(n.id)}">Edit</button>` : ''}</div>`;
 }
 function fieldJournal(f) {
   if (!isBoss()) { const wo = watchOuts(f.id); return wo.length ? `<div class="sec"><h2>Watch-outs</h2><div class="list">${wo.map(n => noteCard(n, false)).join('')}</div></div>` : ''; }
-  const all = noteList(n => n.kind === 'field' && n.fieldId === f.id), wo = all.filter(n => n.watch), rest = all.filter(n => !n.watch);
+  const all = noteList(n => (n.kind === 'field' && n.fieldId === f.id) || (n.kind === 'meeting' && (n.fieldIds || []).includes(f.id))), wo = all.filter(n => n.watch), rest = all.filter(n => !n.watch);
   const vars = Object.entries(f.years || {}).filter(([, v]) => v?.variety).map(([y, v]) => `${y}: ${cropLabel(v.crop)} ${v.variety}`);
   return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Field journal</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="field:${esc(f.id)}">+ Add note</button>` : ''}</div>
     <p class="small muted" style="margin:0 0 8px">Long-term notes on this field across every season. Mark a note as a watch-out to keep it at the top and see it when you scout here.</p>
@@ -2549,7 +2609,7 @@ function fieldJournal(f) {
 }
 function farmNotesSec(g) {
   if (!isBoss()) return '';
-  const ns = noteList(n => n.kind === 'farm' && n.growerId === g.id), farms = ['', ...(g.farms || [])];
+  const ns = noteList(n => (n.kind === 'farm' || (n.kind === 'meeting' && !(n.fieldIds || []).length)) && n.growerId === g.id), farms = ['', ...(g.farms || [])];
   const groups = farms.map(fm => [fm, ns.filter(n => (n.farm || '') === fm)]).filter(([, l]) => l.length);
   return `<div class="sec"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Farm notes</h2>${isBoss() ? `<button class="btn sm go" data-act="newNote" data-id="farm:${esc(g.id)}">+ Add farm note</button>` : ''}</div>
     <p class="small muted" style="margin:0 0 8px">Setup, monitor and equipment info, and practices specific to ${esc(g.name)}'s farms.</p>
@@ -2567,7 +2627,7 @@ function varietySummary() {
 let jtab = 'all', jq = '';
 function journalView() {
   if (!isBoss()) { view = { name: 'home' }; return home(); }
-  const tabs = [['all', 'All'], ['watch', 'Watch-outs'], ['field', 'Fields'], ['farm', 'Farms'], ['variety', 'Varieties'], ['general', 'General']];
+  const tabs = [['all', 'All'], ['watch', 'Watch-outs'], ['field', 'Fields'], ['farm', 'Farms'], ['variety', 'Varieties'], ['meeting', 'Meetings'], ['general', 'General']];
   const match = n => !jq || [n.text, n.title, noteContext(n), ...(n.tags || [])].join(' ').toLowerCase().includes(jq.toLowerCase());
   let body;
   if (jtab === 'variety') {
@@ -2583,13 +2643,16 @@ function journalView() {
     const l = noteList(n => (jtab === 'all' || (jtab === 'watch' ? n.watch : n.kind === jtab)) && match(n));
     body = `<div class="list">${l.map(n => noteCard(n)).join('') || '<div class="empty"><h2>Nothing here yet</h2><p class="muted">Add a note with the buttons above, or from a field or grower page.</p></div>'}</div>`;
   }
-  return `<div class="title"><h2>Journal</h2>${isBoss() ? `<div class="row"><button class="btn sm go" data-act="newNote" data-id="field:">+ Field note</button><button class="btn sm go" data-act="newNote" data-id="farm:">+ Farm note</button><button class="btn sm go" data-act="newNote" data-id="variety::">+ Variety note</button><button class="btn sm go" data-act="newNote" data-id="general:">+ General note</button></div>` : '<p class="muted" style="margin:0">Read only</p>'}</div>
+  return `<div class="title"><h2>Journal</h2>${isBoss() ? `<div class="row"><button class="btn sm go" data-act="newNote" data-id="meeting:">+ Meeting notes</button><button class="btn sm go" data-act="newNote" data-id="field:">+ Field note</button><button class="btn sm go" data-act="newNote" data-id="farm:">+ Farm note</button><button class="btn sm go" data-act="newNote" data-id="variety::">+ Variety note</button><button class="btn sm go" data-act="newNote" data-id="general:">+ General note</button></div>` : '<p class="muted" style="margin:0">Read only</p>'}</div>
   <div class="row" style="margin-bottom:12px">${tabs.map(([k, l]) => `<button class="btn sm ${jtab === k ? 'on' : ''}" data-act="jTab" data-id="${k}">${l}</button>`).join('')}<input id="jq" type="search" placeholder="Search notes" value="${esc(jq)}" style="flex:1 1 200px" aria-label="Search notes"></div>
   ${body}`;
 }
 function noteForm() {
   const n = view.id ? notes.get(view.id) : { season, ...(view.pre || {}), kind: view.kind };
   if (!n || !isBoss()) return journalView();
+  const fkey = view.id || 'new:' + (view.nid || (view.nid = uid()));
+  if (!nform || nform.key !== fkey) nform = { key: fkey, id: view.id || view.nid, scans: [...(n.scans || [])], follow: JSON.parse(JSON.stringify(n.follow || [])) };
+  queueMicrotask(fillScans);
   const k = n.kind, fl = [...fields.values()].filter(f => isCurrent(f) || f.id === n.fieldId).sort((a, b) => ((a.grower || '') + a.name).localeCompare((b.grower || '') + b.name));
   const gl = growerList(), gsel = growerRecs.get(n.growerId) || gl[0];
   const allVars = [...new Set([...fields.values()].flatMap(f => Object.values(f.years || {}).map(v => v?.variety)).concat([...notes.values()].map(x => x.variety)).filter(Boolean))].sort();
@@ -2604,21 +2667,35 @@ function noteForm() {
   if (k === 'variety') ctx = row('Crop', `<select id="n_crop"><option value="">—</option>${Object.entries(CROPS).map(([c, x]) => `<option value="${c}" ${c === n.crop ? 'selected' : ''}>${x.label}</option>`).join('')}</select>`)
     + row('Variety / hybrid', `<input id="n_variety" list="nvars" value="${esc(n.variety || '')}" required><datalist id="nvars">${allVars.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`)
     + row('Rating (optional)', `<select id="n_rating"><option value="">—</option>${[5, 4, 3, 2, 1].map(r => `<option value="${r}" ${+n.rating === r ? 'selected' : ''}>${'★'.repeat(r)}${'☆'.repeat(5 - r)}</option>`).join('')}</select>`);
+  if (k === 'meeting') { const mg = growerRecs.get(n.growerId), mf = mg ? growerFields(mg.id).filter(isCurrent) : [];
+    ctx = row('Kind of meeting', `<select id="n_meet">${MEET.map(m => `<option ${m === (n.meetType || '') ? 'selected' : ''}>${m}</option>`).join('')}</select>`)
+    + row('Title', `<input id="n_title" value="${esc(n.title || '')}" placeholder="e.g. NDSU Crop Management Workshop, Olson planning meeting">`)
+    + row('With / presenter', `<input id="n_with" value="${esc(n.with || '')}" placeholder="e.g. Mike Olsen (CHS), Dr. Ikley">`)
+    + row('Grower (optional)', `<select id="n_mgrower"><option value="">— None —</option>${gl.map(g => `<option value="${esc(g.id)}" ${g.id === n.growerId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>`)
+    + (mf.length ? `<div style="grid-column:1/-1"><label>Fields it's about (shows in their field journals)</label><div class="row">${mf.map(f => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="n-mf" value="${esc(f.id)}" ${(n.fieldIds || []).includes(f.id) ? 'checked' : ''}> ${esc(f.name)}</label>`).join('')}</div></div>` : ''); }
   if (k === 'general') ctx = row('Title', `<input id="n_title" value="${esc(n.title || '')}" required placeholder="e.g. What I learned about late-season Cercospora">`)
     + row('Tags (separate with commas)', `<input id="n_tags" value="${esc((n.tags || []).join(', '))}" placeholder="e.g. fungicide, sugar beet">`);
   if (k === 'farm' && !gl.length) return `<div class="empty"><h2>Add a grower first</h2><p class="muted">Farm notes belong to a grower.</p><button class="btn go" data-act="newGrower">+ Add grower</button></div>`;
   if (k === 'field' && !fl.length) return `<div class="empty"><h2>Add a field first</h2></div>`;
   return `<div class="title"><h2>${view.id ? 'Edit' : 'New'} ${esc((NOTE_KINDS[k] || 'note').replace(/s$/, '').replace('journal', 'note').toLowerCase())}</h2></div>
   <form id="nform" class="sec"><div class="grid">${ctx}${row('Season', `<select id="n_season"><option value="">Not tied to a season</option>${seasonOpts.map(y => `<option ${y === n.season ? 'selected' : ''}>${y}</option>`).join('')}</select>`)}${row('Date', `<input id="n_date" type="date" value="${esc(n.date || today())}">`)}</div>
-  <div style="margin-top:12px"><label for="n_text">Note</label><textarea id="n_text" style="min-height:160px" required>${esc(n.text || '')}</textarea></div>
+  <div style="margin-top:12px"><label for="n_text">Note</label><textarea id="n_text" style="min-height:160px">${esc(n.text || '')}</textarea>
+    <p class="small muted" style="margin:4px 0 0">On iPad you can write here with Apple Pencil (Scribble turns it into text).</p></div>
+  <div style="margin-top:12px"><label>Scanned pages</label><div id="scanThumbs" class="scanrow">${scanThumbs(nform.scans, true)}</div>
+    <div class="row" style="margin-top:6px">${fileBtn('nscan', '📷 Scan pages', 'btn sm', 'multiple accept="image/*,application/pdf,.pdf"')}<span id="scanmsg" class="small muted"></span></div>
+    <p class="small muted" style="margin:4px 0 0">Take a photo of the page, or in the picker choose <b>Choose Files → ⋯ → Scan Documents</b> for the iPad's own scanner (it crops and straightens; PDFs of several pages work). To copy the words into the note, press and hold the writing in a page and use Live Text: <b>Select All → Copy</b>, then paste above.</p></div>
+  <div style="margin-top:12px"><label>Follow-ups</label><div id="fuList">${nform.follow.map(fuRow).join('')}</div><button type="button" class="btn sm" data-act="fuAdd">+ Follow up on something</button>
+    <p class="small muted" style="margin:4px 0 0">Open follow-ups show on the Follow-ups page until you tick them done.</p></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save note</button><button class="btn" type="button" data-act="noteBack">Cancel</button>
   ${view.id ? `<button class="btn warn" type="button" data-act="delNote" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'n' + view.id ? 'Tap again to delete' : 'Delete note'}</button>` : ''}</div></form>`;
 }
 function saveNote() {
   const v = id => document.getElementById(id)?.value.trim() ?? '';
-  const base = view.id ? notes.get(view.id) : { id: uid(), kind: view.kind, ...(view.pre?.visitId ? { visitId: view.pre.visitId } : {}), created: new Date().toISOString(), by: localStorage.getItem('fs:scout') || user?.email || '' };
+  const base = view.id ? notes.get(view.id) : { id: nform?.id || uid(), kind: view.kind, ...(view.pre?.visitId ? { visitId: view.pre.visitId } : {}), created: new Date().toISOString(), by: localStorage.getItem('fs:scout') || user?.email || '' };
   const o = { ...base, text: v('n_text'), season: v('n_season'), date: v('n_date') || today(), updated: new Date().toISOString() };
-  if (!o.text) { toast('Write the note first'); return; }
+  o.scans = [...(nform?.scans || [])]; o.follow = readFu();
+  if (o.kind === 'meeting') { o.meetType = v('n_meet'); o.title = v('n_title'); o.with = v('n_with'); o.growerId = v('n_mgrower'); o.fieldIds = [...document.querySelectorAll('.n-mf:checked')].map(c => c.value); }
+  if (!o.text && !o.scans.length && !o.follow.length) { toast('Write the note, scan a page or add a follow-up first'); return; }
   if (o.kind === 'field') { o.fieldId = v('n_field'); o.watch = !!document.getElementById('n_watch')?.checked; o.growerId = fields.get(o.fieldId)?.growerId || ''; }
   if (o.kind === 'farm') { o.growerId = v('n_grower'); o.farm = v('n_farm'); o.title = v('n_title'); const g = growerRecs.get(o.growerId); if (g && o.farm && !(g.farms || []).includes(o.farm)) put('growers', { ...g, farms: [...(g.farms || []), o.farm] }); }
   if (o.kind === 'variety') { o.crop = v('n_crop'); o.variety = v('n_variety'); o.rating = +v('n_rating') || 0; if (!o.variety) { toast('Name the variety'); return; } }
@@ -2836,6 +2913,11 @@ const acts = {
   locAdd: () => document.getElementById('locList').insertAdjacentHTML('beforeend', locRow({}, !document.querySelector('.lc-main:checked'))), locDel: (_, b) => b.closest('.locrow').remove(),
   repAdd: () => document.getElementById('repList').insertAdjacentHTML('beforeend', repRow({})), repDel: (_, b) => b.closest('.reprow').remove(),
   delRetailer: id => { if (armed !== 'RT' + id) { armed = 'RT' + id; render(); return; } del('retailers', id); toast('Retailer deleted'); go({ name: 'retailers' }); },
+  fuAdd: () => { document.getElementById('fuList').insertAdjacentHTML('beforeend', fuRow({})); [...document.querySelectorAll('.fu-text')].pop()?.focus(); },
+  fuDel: (_, b) => b.closest('.furow').remove(),
+  fuDone: k => { const [nid, uidd] = k.split('|'), n = notes.get(nid); if (!n) return; put('notes', { ...n, follow: (n.follow || []).map(u => u.id === uidd ? { ...u, done: true, doneAt: today() } : u) }); toast('Done'); render(); },
+  scanDel: id => { if (!nform) return; nform.scans = nform.scans.filter(x => x !== id); store.del('scans', id); document.getElementById('scanThumbs').innerHTML = scanThumbs(nform.scans, true); fillScans(); },
+  scanView: id => { const d = scanCache.get(id); if (!d) return; const o = document.createElement('div'); o.className = 'scanview'; o.innerHTML = `<img src="${d}" alt="Scanned page"><button class="btn" type="button">Close</button>`; o.addEventListener('click', () => o.remove()); document.body.appendChild(o); },
   editLayer: id => go({ name: 'layerForm', id }),
   delLayer: id => { if (armed !== 'L' + id) { armed = 'L' + id; render(); return; } const l = layers.get(id); del('layers', id); layerOn.delete(id); if (aligning?.id === id) aligning = null; toast('Map deleted'); go({ name: 'field', id: l?.fieldId }); },
   alStart: id => { const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
@@ -2967,6 +3049,7 @@ app.addEventListener('change', async e => {
     render(); return;
   }
   if (e.target.classList.contains('by-ret')) { const r = e.target.closest('.buyrow'), b = { id: r.dataset.id, retailerId: e.target.value, locId: '', rep: r.querySelector('.by-rep').value, what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) }; r.outerHTML = buyRow(b); return; }
+  if (id === 'n_mgrower') { const box = document.querySelector('.n-mf')?.closest('div[style*="grid-column"]'); const mf = e.target.value ? growerFields(e.target.value).filter(isCurrent) : []; const html = mf.length ? `<div style="grid-column:1/-1"><label>Fields it's about (shows in their field journals)</label><div class="row">${mf.map(f => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="n-mf" value="${esc(f.id)}"> ${esc(f.name)}</label>`).join('')}</div></div>` : ''; if (box) box.outerHTML = html || '<div></div>'; else e.target.closest('div').insertAdjacentHTML('afterend', html); return; }
   if (id === 'set_myname') { try { localStorage.setItem('fs:myname', e.target.value.trim()); } catch {} toast('Saved'); return; }
   if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
   if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
@@ -2999,6 +3082,7 @@ app.addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
   if (id === 'v_photo') return addPhotos(files);
   if (id === 'impfile') return importBackup(files[0]);
+  if (id === 'nscan') return addScans(files);
   if (id === 'lfile') { const f = fields.get(view.id); if (f) addLayerFiles(files, f); return; }
   if (id === 'wfile') {
     readVisit(); let feats; try { feats = await Geo.read(files); } catch (err) { toast(err.message || 'Could not read that file'); return; }
