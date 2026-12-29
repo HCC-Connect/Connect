@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29k'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29l'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1569,16 +1569,71 @@ async function pdfImage(file) {
 async function fileImage(file) {
   const b = await createImageBitmap(file), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); return shrinkCanvas(c);
 }
+/* ---------- Picking a page and cutting out the map (PDFs and pictures) ---------- */
+async function loadPdf(file) { const pdfjs = await import('./pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.mjs', import.meta.url).href; return pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise; }
+async function renderPage(doc, n, long) {
+  const pg = await doc.getPage(n), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: Math.min(6, long / Math.max(v0.width, v0.height)) });
+  const c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: ctx, canvas: c, viewport: v }).promise; return c;
+}
+function overlay(html) { const o = document.createElement('div'); o.className = 'cropview'; o.innerHTML = html; document.body.appendChild(o); return o; }
+// Several pages: show them all and let the user pick one.
+function pickPage(doc) {
+  return new Promise(async ok => {
+    const n = Math.min(doc.numPages, 60), o = overlay(`<div class="cropbar"><b>Pick the page with the map</b> <span class="small">${doc.numPages} pages${doc.numPages > 60 ? ' (first 60 shown)' : ''}</span><span style="flex:1"></span><button class="btn" data-x="cancel">Cancel</button></div><div class="pagegrid"></div>`);
+    o.querySelector('[data-x=cancel]').onclick = () => { o.remove(); ok(0); };
+    const grid = o.querySelector('.pagegrid');
+    for (let k = 1; k <= n; k++) { const b = document.createElement('button'); b.className = 'pagethumb'; b.innerHTML = `<span class="small">Page ${k}</span>`; b.onclick = () => { o.remove(); ok(k); }; grid.appendChild(b); }
+    for (let k = 1; k <= n && o.isConnected; k++) { try { const c = await renderPage(doc, k, 260); const im = new Image(); im.src = c.toDataURL('image/jpeg', .7); grid.children[k - 1].prepend(im); } catch {} }
+  });
+}
+// Drag a box around the map; returns the cut-out canvas (or the whole page), or null to cancel.
+function cropCanvas(src, canBack) {
+  return new Promise(ok => {
+    const o = overlay(`<div class="cropbar"><b>Drag a box around the map</b><button class="btn sm" data-x="zout" aria-label="Zoom out">−</button><button class="btn sm" data-x="zin" aria-label="Zoom in">+</button><span class="small">Zoom in on a small map first, then drag.</span><span style="flex:1"></span>${canBack ? '<button class="btn" data-x="back">← Pages</button>' : ''}<button class="btn" data-x="cancel">Cancel</button><button class="btn" data-x="whole">Use the whole page</button><button class="btn go" data-x="use" disabled>Use this part</button></div>
+      <div class="cropwrap"><div class="cropstage"><img alt="Page"><div class="cropsel" hidden></div></div></div>`);
+    const img = o.querySelector('img'), sel = o.querySelector('.cropsel'), stage = o.querySelector('.cropstage'), use = o.querySelector('[data-x=use]');
+    img.src = src.toDataURL('image/jpeg', .85);
+    let a = null, r = null;
+    const pt = e => { const b = img.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)), Math.max(0, Math.min(1, (e.clientY - b.top) / b.height))]; };
+    const draw = () => { if (!r) return; sel.hidden = false; Object.assign(sel.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: (r[2] - r[0]) * 100 + '%', height: (r[3] - r[1]) * 100 + '%' }); use.disabled = (r[2] - r[0]) < .02 || (r[3] - r[1]) < .02; };
+    stage.addEventListener('pointerdown', e => { e.preventDefault(); stage.setPointerCapture(e.pointerId); a = pt(e); r = [a[0], a[1], a[0], a[1]]; draw(); });
+    stage.addEventListener('pointermove', e => { if (!a) return; const p = pt(e); r = [Math.min(a[0], p[0]), Math.min(a[1], p[1]), Math.max(a[0], p[0]), Math.max(a[1], p[1])]; draw(); });
+    stage.addEventListener('pointerup', () => { a = null; });
+    let z = 1, base = 0; const zoom = k => { if (!base) base = img.getBoundingClientRect().width; z = Math.max(1, Math.min(6, z * k)); Object.assign(img.style, { maxWidth: 'none', maxHeight: 'none', width: base * z + 'px' }); };
+    o.querySelector('[data-x=zin]').onclick = () => zoom(1.5); o.querySelector('[data-x=zout]').onclick = () => zoom(1 / 1.5);
+    const done = v => { o.remove(); ok(v); };
+    o.querySelector('[data-x=cancel]').onclick = () => done(null);
+    o.querySelector('[data-x=back]')?.addEventListener('click', () => done('back'));
+    o.querySelector('[data-x=whole]').onclick = () => done(src);
+    use.onclick = () => { const [x0, y0, x1, y1] = r, w = Math.round((x1 - x0) * src.width), h = Math.round((y1 - y0) * src.height), c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, Math.round(x0 * src.width), Math.round(y0 * src.height), w, h, 0, 0, w, h); done(c); };
+    o._r = v => { r = v; draw(); };   // tests
+  });
+}
+// A PDF: pick a page (if more than one), then cut out the map.
+async function pdfPickCrop(file) {
+  const doc = await loadPdf(file);
+  for (;;) {
+    const n = doc.numPages > 1 ? await pickPage(doc) : 1; if (!n) return null;
+    busy = 'Reading map…'; const page = await renderPage(doc, n, 3200);
+    const c = await cropCanvas(page, doc.numPages > 1); if (c === 'back') continue; return c ? { c, page: n, pages: doc.numPages } : null;
+  }
+}
 async function addLayerFiles(files, f) {
   const one = files[0], e = (one.name.split('.').pop() || '').toLowerCase(), base = one.name.replace(/\.[^.]+$/, '');
   busy = 'Reading map…'; render();
   try {
     let l = { id: uid(), fieldId: f.id, growerId: f.growerId || '', name: base, kind: guessKind(one.name), year: season, created: today() };
     if (['pdf', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif'].includes(e)) {
-      const im = e === 'pdf' ? await pdfImage(one) : await fileImage(one), b = fieldBounds(f, im.w / im.h);
+      let cut;
+      if (e === 'pdf') cut = await pdfPickCrop(one);
+      else { const bm = await createImageBitmap(one), c0 = document.createElement('canvas'); c0.width = bm.width; c0.height = bm.height; c0.getContext('2d').drawImage(bm, 0, 0); const c = await cropCanvas(c0, false); cut = c ? { c } : null; }
+      if (!cut) { busy = ''; render(); return; }
+      const im = { ...shrinkCanvas(cut.c) }, b = fieldBounds(f, im.w / im.h);
+      if (cut.page) l.name = cut.pages > 1 ? `${l.name} (page ${cut.page})` : l.name;
       l = { ...l, type: 'image', img: im.img, b, op: .7 };
       await put('layers', l); layerOn.add(l.id); aligning = { id: l.id, b }; busy = ''; render();
-      toast(`${im.pages > 1 ? `Page 1 of ${im.pages} added. ` : ''}Drag the corners to line it up with the field, then tap Save position`); return;
+      toast('Drag the corners to line it up with the field, then tap Save position'); return;
     }
     const feats = await Geo.read(files); if (!feats.length) throw new Error('No shapes found in that file');
     const pk = packFeats(feats); l = { ...l, type: 'vector', feats: pk.feats, n: feats.length, attr: pickAttr(feats) };
