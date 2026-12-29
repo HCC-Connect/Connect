@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29j'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29k'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -642,18 +642,45 @@ function fieldForm() {
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save field</button><button class="btn" type="button" data-act="${view.id ? 'field' : 'map'}" data-id="${esc(view.id || '')}">Cancel</button>
   ${view.id ? `<button class="btn warn" type="button" data-act="delField" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'f' + view.id ? 'Tap again to delete field and its visits' : 'Delete field'}</button>` : ''}</div></form>`;
 }
-// Field form: this season's varieties from the library, and herbicide traits for the crop.
-function fieldVarBox(crop, k) {
-  const vl = varList(crop), have = k.traits || [];
-  return `${vl.length ? `<label>${season} varieties planted (pick any)</label><div class="row" style="margin-bottom:8px">${vl.map(x => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="f-var" value="${esc(x.id)}" ${(k.varieties || []).includes(x.id) ? 'checked' : ''}> ${esc(varName(x))}${(x.traits || []).length || varTraitLine(x) ? ` <span class="small muted">(${esc([...(x.traits || []), varTraitLine(x)].filter(Boolean).join(' · '))})</span>` : ''}</label>`).join('')}</div>` : isBoss() ? `<p class="small muted" style="margin:0 0 6px">Add varieties under Products → Varieties to pick them here.</p>` : ''}
-  <label>${season} herbicide traits${vl.length ? ' (varieties you pick add theirs)' : ''}</label><div class="row">${traitBoxes('f-trait', traitsForCrop(crop, have), have)}</div>`;
+// Field form: this season's varieties (type to find, tags to remove) and herbicide traits filled in from them.
+function fieldVarBox(crop, k, fid = view.id) {
+  const sel = (k.varieties || []).filter(id => varieties.has(id)), f = fields.get(fid) || {}, gid = f.growerId || growerByNameOnly(document.getElementById('f_grower')?.value)?.id;
+  const used = new Map(); [...fields.values()].filter(x => gid && x.growerId === gid).forEach(x => Object.values(x.years || {}).forEach(y => (y?.varieties || []).forEach(id => used.set(id, (used.get(id) || 0) + 1))));
+  const quick = [...used].sort((a, b) => b[1] - a[1]).map(([id]) => varieties.get(id)).filter(x => x && (!crop || x.crop === crop) && !sel.includes(x.id)).slice(0, 6);
+  return `<label for="fv_q">${season} varieties planted</label>
+  <div id="fvChips" class="row" style="margin-bottom:6px">${sel.map(id => varChip(varieties.get(id))).join('') || '<span class="small muted">None picked yet</span>'}</div>
+  <div class="row"><input id="fv_q" list="fvList" placeholder="Type to find a variety, or a new name" style="flex:1 1 240px" autocomplete="off"><datalist id="fvList">${varList(crop).map(x => `<option value="${esc(varName(x))}">`).join('')}</datalist><button type="button" class="btn sm" data-act="fvAdd">Add</button></div>
+  ${quick.length ? `<div class="row" style="margin-top:6px"><span class="small muted">This grower's varieties:</span>${quick.map(x => `<button type="button" class="btn sm" data-act="fvQuick" data-id="${esc(x.id)}">+ ${esc(varName(x))}</button>`).join('')}</div>` : ''}
+  <div id="fvTraits" data-manual="${k.traitsManual ? '1' : ''}" data-crop="${esc(crop || '')}" style="margin-top:10px">${fvTraitsHtml(crop, sel, k.traits || [], !!k.traitsManual)}</div>`;
+}
+const varChip = x => x ? `<span class="vchip" data-id="${esc(x.id)}">${esc(varName(x))}${(x.traits || []).length ? ` <span class="small">(${esc(x.traits.join(', '))})</span>` : ''}<button type="button" data-act="fvDel" data-id="${esc(x.id)}" aria-label="Remove ${esc(varName(x))}">×</button></span>` : '';
+const growerByNameOnly = n => n ? [...growerRecs.values()].find(g => (g.name || '').toLowerCase() === n.trim().toLowerCase()) : null;
+const autoTraits = sel => [...new Set(sel.map(id => varieties.get(id)).filter(Boolean).flatMap(x => x.traits || []))];
+function fvTraitsHtml(crop, sel, have, manual) {
+  const auto = autoTraits(sel);
+  if (sel.length && !manual) return `<label>${season} herbicide traits</label><div class="row">${auto.length ? `<b class="trait" style="margin:0">${esc(auto.join(' · '))}</b>` : '<span class="small muted">The picked varieties have no herbicide traits listed</span>'}<span class="small muted">from the varieties</span><button type="button" class="btn sm" data-act="fvManual">Change</button></div>`;
+  const cur = manual ? have : have.length ? have : auto;
+  return `<label>${season} herbicide traits${sel.length ? ' (set by hand)' : ''}</label><div class="row">${traitBoxes('f-trait', traitsForCrop(crop, cur), cur)}${sel.length ? '<button type="button" class="btn sm" data-act="fvAuto">Use the varieties\' traits</button>' : ''}</div>`;
+}
+const fvSel = () => [...document.querySelectorAll('#fvChips .vchip')].map(c => c.dataset.id);
+function fvRefresh() {
+  const t = document.getElementById('fvTraits'); if (!t) return; const sel = fvSel(), manual = t.dataset.manual === '1', have = [...document.querySelectorAll('.f-trait:checked')].map(c => c.value);
+  t.innerHTML = fvTraitsHtml(t.dataset.crop, sel, have, manual);
+  const ch = document.getElementById('fvChips'); if (ch && !sel.length) ch.innerHTML = '<span class="small muted">None picked yet</span>';
+}
+function fvAddVar(x) { const ch = document.getElementById('fvChips'); if (!ch || !x || fvSel().includes(x.id)) return; if (!fvSel().length) ch.innerHTML = ''; ch.insertAdjacentHTML('beforeend', varChip(x)); document.querySelector(`[data-act=fvQuick][data-id="${x.id}"]`)?.remove(); fvRefresh(); }
+function fvAddTyped() {
+  const q = document.getElementById('fv_q'), v = q?.value.trim(); if (!v) return; const crop = document.getElementById('fvTraits')?.dataset.crop || '';
+  let x = [...varieties.values()].find(y => varName(y).toLowerCase() === v.toLowerCase() || (y.name || '').toLowerCase() === v.toLowerCase());
+  if (!x) { if (!isBoss()) { toast('Pick a variety from the list'); return; } x = { id: uid(), name: v, company: '', crop, traits: [] }; put('varieties', x); toast(`Added "${v}" to the variety list. Fill in its traits there later.`); }
+  q.value = ''; fvAddVar(x);
 }
 function saveField() {
   const g = k => document.getElementById('f_' + k)?.value.trim() ?? '';
   const base = view.id ? fields.get(view.id) : { id: uid(), created: today() };
   const years = { ...(base.years || (base.crop ? { [legacyYear(base)]: { crop: base.crop, variety: base.variety || '', planted: base.planted || '' } } : {})) };
-  const vids = [...document.querySelectorAll('.f-var:checked')].map(c => c.value), vs = vids.map(id => varieties.get(id)).filter(Boolean);
-  years[season] = { ...(years[season] || {}), crop: g('crop'), variety: [...new Set([...vs.map(varName), ...g('variety').split(',').map(x => x.trim()).filter(Boolean)])].join(', '), varieties: vids, planted: g('planted'), traits: [...new Set([...document.querySelectorAll('.f-trait:checked')].map(c => c.value).concat(vs.flatMap(x => x.traits || [])))] };
+  const vids = fvSel(), vs = vids.map(id => varieties.get(id)).filter(Boolean), manual = !vids.length || document.getElementById('fvTraits')?.dataset.manual === '1';
+  years[season] = { ...(years[season] || {}), crop: g('crop'), variety: [...new Set([...vs.map(varName), ...g('variety').split(',').map(x => x.trim()).filter(Boolean)])].join(', '), varieties: vids, planted: g('planted'), traits: manual ? [...document.querySelectorAll('.f-trait:checked')].map(c => c.value) : autoTraits(vids), traitsManual: !!vids.length && manual };
   const gr = growerByName(g('grower')), farm = g('farm');
   if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
   const o = { ...base, name: g('name'), grower: gr?.name || '', growerId: gr?.id || '', farm, years, acres: g('acres'), notes: g('notes') };
@@ -3087,6 +3114,9 @@ const acts = {
   rmSample: () => { const gs = [...growerRecs.values()].filter(g => /^Sample\b/i.test(g.name || '')), ids = new Set(gs.map(g => g.id)); if (!gs.length) { toast('No sample data found'); return; }
     if (armed !== 'rmS') { armed = 'rmS'; render(); return; } armed = null;
     [...visits.values()].filter(v => ids.has(v.growerId)).forEach(v => del('visits', v.id)); [...fields.values()].filter(f => ids.has(f.growerId)).forEach(f => del('fields', f.id)); gs.forEach(g => del('growers', g.id)); toast('Sample data removed'); render(); },
+  fvAdd: () => fvAddTyped(), fvQuick: id => fvAddVar(varieties.get(id)), fvDel: id => { document.querySelector(`#fvChips .vchip[data-id="${id}"]`)?.remove(); fvRefresh(); },
+  fvManual: () => { const t = document.getElementById('fvTraits'); t.dataset.manual = '1'; t.innerHTML = fvTraitsHtml(t.dataset.crop, fvSel(), autoTraits(fvSel()), true); },
+  fvAuto: () => { const t = document.getElementById('fvTraits'); t.dataset.manual = ''; fvRefresh(); },
   vtClear: k => document.querySelectorAll(`.vt-o[data-k="${k}"]`).forEach(c => c.checked = false),
   fuAdd: () => { document.getElementById('fuList').insertAdjacentHTML('beforeend', fuRow({})); [...document.querySelectorAll('.fu-text')].pop()?.focus(); },
   fuDel: (_, b) => b.closest('.furow').remove(),
@@ -3166,7 +3196,7 @@ const acts = {
   csv, backup, sample
 };
 const closeGuides = () => { const gp = document.getElementById('guidePop'); if (gp && !gp.hidden) { gp.hidden = true; document.getElementById('n-guides')?.setAttribute('aria-expanded', 'false'); } };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeGuides(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeGuides(); if (e.key === 'Enter' && e.target.id === 'fv_q') { e.preventDefault(); fvAddTyped(); } });
 document.addEventListener('click', e => { if (e.target.closest('#guidePop a')) setTimeout(closeGuides, 0); const gp = document.getElementById('guidePop'); if (gp && !gp.hidden && !e.target.closest('#guidePop, #n-guides')) { gp.hidden = true; document.getElementById('n-guides')?.setAttribute('aria-expanded', 'false'); } const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; e.preventDefault(); if (!isBoss() && BOSS_ONLY.has(b.dataset.act)) { toast('Only Hoversten Crop Consulting can add or change fields and growers'); return; } acts[b.dataset.act]?.(b.dataset.id, b); });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('label[for][role=button]')) { e.preventDefault(); document.getElementById(e.target.htmlFor)?.click(); } });
 document.addEventListener('submit', e => {
@@ -3228,7 +3258,8 @@ app.addEventListener('change', async e => {
   if (id === 'set_myname') { try { localStorage.setItem('fs:myname', e.target.value.trim()); } catch {} toast('Saved'); return; }
   if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
   if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
-  if (id === 'f_crop') { const b = document.getElementById('fVarBox'); if (b) { const have = [...document.querySelectorAll('.f-trait:checked')].map(c => c.value), vids = [...document.querySelectorAll('.f-var:checked')].map(c => c.value); b.innerHTML = fieldVarBox(e.target.value, { traits: have, varieties: vids }); } return; }
+  if (id === 'f_crop') { const b = document.getElementById('fVarBox'); if (b) { const have = [...document.querySelectorAll('.f-trait:checked')].map(c => c.value); b.innerHTML = fieldVarBox(e.target.value, { traits: have, varieties: fvSel(), traitsManual: document.getElementById('fvTraits')?.dataset.manual === '1' }); } return; }
+  if (id === 'fv_q') { const v = e.target.value.trim().toLowerCase(), x = v && [...varieties.values()].find(y => varName(y).toLowerCase() === v); if (x) { e.target.value = ''; fvAddVar(x); } return; }
   if (id === 'y_crop') { const b = document.getElementById('yTraits'); if (b) { const have = [...document.querySelectorAll('.y-trait:checked')].map(c => c.value); b.innerHTML = traitBoxes('y-trait', traitsForCrop(e.target.value, have), have); } const mb = document.getElementById('yMore'); if (mb) mb.innerHTML = varTraitsBox(e.target.value, {}); return; }
   if (e.target.classList.contains('u-crop')) { const r = e.target.closest('.userow'); if (r) { const u = readUseRow(r); u.crop = e.target.value; r.outerHTML = useRow(u); } return; }
   if (id === 'p_type') { document.getElementById('pform')?.classList.toggle('adj', e.target.value === 'Adjuvant'); return; }
