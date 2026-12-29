@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29u'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29v'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2242,55 +2242,62 @@ function productForm() {
   <div class="mixbox pest" style="margin-top:0"><b>Start from EPA's records</b> <span class="small muted">— type part of the product name and search, or enter the EPA Reg. No. below and tap Fill from EPA. Blank boxes get filled; anything you've typed stays.</span>
     <div class="row" style="margin-top:8px"><input id="epaQ" placeholder="Product name, e.g. Liberty" style="flex:1 1 220px" aria-label="Search EPA by product name"><button type="button" class="btn sm" data-act="epaSearch">Search EPA</button></div>
     <div id="epaStat" class="small" style="margin-top:6px"></div><div id="epaRes" class="list" style="margin-top:6px"></div></div>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Front panel</h3>
   <div class="grid">
     ${inp('name', 'Product name', 'required placeholder="e.g. Liberty 280 SL"')}
     <div><label for="p_type">Type</label><select id="p_type">${PTYPES.map(t => `<option ${t === p.type ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="pest">${inp('group', 'Group number (WSSA/HRAC, IRAC or FRAC)', 'placeholder="e.g. 14, or 2 + 15"')}</div>
+    <div class="pest">${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}</div><div class="pest">${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}</div>
+    <div class="pest"><label for="p_aiConc">Active ingredient concentration</label><div class="row" style="flex-wrap:nowrap"><input id="p_aiConc" inputmode="decimal" value="${esc(p.aiConc || '')}" placeholder="e.g. 2.34" style="flex:1 1 90px"><select id="p_aiUnit" style="width:auto" aria-label="Concentration unit"><option value="lbgal" ${p.aiUnit !== 'pct' ? 'selected' : ''}>lb a.i./gal (liquid)</option><option value="pct" ${p.aiUnit === 'pct' ? 'selected' : ''}>% a.i. (dry)</option></select></div><div class="small muted">Lets you write rates as lb a.i./ac. On the label, e.g. "2.34 lb per gallon".</div></div>
+    <div class="pest"><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
+    <div class="pest" style="align-self:end"><label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label></div>
+    <div class="pest"><label for="p_epa">EPA Reg. No.</label><div class="row" style="flex-wrap:nowrap"><input id="p_epa" value="${esc(p.epa || '')}" placeholder="e.g. 264-829"><button type="button" class="btn sm" data-act="epaFill" style="white-space:nowrap">Fill from EPA</button></div></div>
     ${inp('maker', 'Company')}
     <div class="adjonly"><label for="p_adjKind">Kind of adjuvant</label><select id="p_adjKind">${['', ...ADJ_KINDS].map(t => `<option ${t === (p.adjKind || '') ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="pest"><label for="p_epa">EPA Reg. No.</label><div class="row" style="flex-wrap:nowrap"><input id="p_epa" value="${esc(p.epa || '')}" placeholder="e.g. 264-829"><button type="button" class="btn sm" data-act="epaFill" style="white-space:nowrap">Fill from EPA</button></div></div>
-    <div class="pest">${inp('ai', 'Active ingredient(s)', 'placeholder="e.g. glufosinate-ammonium 24.5%"')}</div><div class="pest">${inp('form', 'Formulation', 'placeholder="e.g. SL, EC, WG"')}</div>
-    <div class="pest">${inp('group', 'Group number (WSSA/HRAC, IRAC or FRAC)', 'placeholder="e.g. 14, or 2 + 15"')}</div>
-    <div class="pest"><label for="p_aiConc">Active ingredient concentration</label><div class="row" style="flex-wrap:nowrap"><input id="p_aiConc" inputmode="decimal" value="${esc(p.aiConc || '')}" placeholder="e.g. 2.34" style="flex:1 1 90px"><select id="p_aiUnit" style="width:auto" aria-label="Concentration unit"><option value="lbgal" ${p.aiUnit !== 'pct' ? 'selected' : ''}>lb a.i./gal (liquid)</option><option value="pct" ${p.aiUnit === 'pct' ? 'selected' : ''}>% a.i. (dry)</option></select></div><div class="small muted">Lets you write rates as lb a.i./ac. On the label, e.g. "2.34 lb per gallon".</div></div>
-    <div><label for="p_unit">Rate unit (per acre)</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
-    ${['rate', 'rateMin', 'rateMax'].map((k, n) => `<div class="adjonly"><label for="p_a${k}">${['Usual rate', 'Label lowest', 'Label highest'][n]}</label><input id="p_a${k}" inputmode="decimal" value="${esc(usesOf(p).find(u => !u.crop)?.[k] || usesOf(p)[0]?.[k] || '')}"></div>`).join('')}
-    <div class="pest">${inp('rei', 'REI (hours)', 'inputmode="numeric"')}</div>
-    <div class="pest"><label for="p_signal">Signal word</label><select id="p_signal">${['', 'Caution', 'Warning', 'Danger'].map(t => `<option value="${t}" ${t === (p.signal || '') ? 'selected' : ''}>${t || '—'}</option>`).join('')}</select></div>
-    <div class="pest">${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}</div>
     ${inp('labelUrl', 'Label link (PDF)', 'placeholder="https://…"', 'url')}${inp('sdsUrl', 'SDS link', 'placeholder="https://…"', 'url')}
   </div>
-  <div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Label uses and rates</h3>
-  <p class="small muted" style="margin:0 0 6px">One row per use on the label. Add a second row for the same crop when the label differs by use, e.g. corn · grain and corn · silage, soybean · conventional and soybean · Roundup Ready, or corn · sweet corn. "Any other crop" covers crops without a row. Rates are per acre, in the unit above. Tap <b>More</b> for season max, PHI, retreat interval and timing; leave anything blank that doesn't apply.</p>
-  <div id="useList">${(usesOf(p).length ? usesOf(p) : [{}]).map(useRow).join('')}</div>
-  <datalist id="useNames">${USE_NAMES.map(n => `<option value="${n}">`).join('')}</datalist>
-  <button type="button" class="btn sm" data-act="useAdd" style="margin-top:6px">+ Add a use</button>
-  ${ratingsBox(p)}
-  ${priceBox(p)}
-  <h3 style="font-size:20px;margin:16px 0 4px">PPE</h3>
+  <div class="pest">
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Precautionary statements</h3>
   ${ppeBox(p.ppe)}
-  <h3 style="font-size:20px;margin:16px 0 4px">Water and nozzles</h3>
-  <p class="small muted" style="margin:0 0 6px">Shown as suggestions in tank mixes and recommendations, where you can change them.</p>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Agricultural use requirements</h3>
+  <div class="grid"><div class="pest">${inp('rei', 'REI (hours)', 'inputmode="numeric"')}</div></div>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Mixing and application</h3>
+  <p class="small muted" style="margin:0 0 6px">Water, nozzles and adjuvants show as suggestions in tank mixes and recommendations, where you can change them.</p>
   <div class="grid">
     ${inp('water', 'Suggested water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 15"')}${inp('waterMin', 'Label minimum water (gal/ac)', 'inputmode="decimal" placeholder="e.g. 10 by ground"')}
     <div style="grid-column:1/-1"><label for="p_nozzle">Nozzle / droplet size</label><input id="p_nozzle" value="${esc(p.nozzle || '')}" placeholder="e.g. Medium to coarse droplets; flat-fan or air-induction, 40–60 psi"></div>
   </div>
-  <h3 style="font-size:20px;margin:16px 0 4px">Traits and drift</h3>
-  <p class="small muted" style="margin:0 0 6px">Safe over the top on crops tolerant to (by active ingredient). A recommendation on a field whose traits don't give that tolerance is flagged as a possible concern; burndown, preplant and preharvest uses aren't flagged. Example: glufosinate covers LibertyLink, Enlist E3 and XtendFlex.</p>
-  <div class="row">${Object.entries(TOL).map(([k, l]) => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="p-tolai" value="${k}" ${tolAIOf(p).includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
-  <p class="small muted" style="margin:10px 0 6px">How each neighboring crop or land use handles drift from this product. Sides of the field map on recommendations are colored to match: red sensitive, yellow caution, green not sensitive. A sensitive crop with one of the safe traits above shows green; with no trait recorded it shows yellow.</p>
-  <div class="driftgrid">${Object.entries(driftSites()).map(([k, l]) => `<label class="dsite"><span>${esc(l)}</span><select class="p-drift" data-site="${k}" aria-label="${esc(l)} drift"><option value="">—</option>${Object.entries(DRIFT).map(([v, t]) => `<option value="${v}" ${p.drift?.[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
-  </div>
-  <div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Suggested adjuvants</h3>
+  <h4 style="margin:12px 0 4px">Suggested adjuvants</h4>
   <p class="small muted" style="margin:0 0 6px">Adjuvants the label calls for or you like with this product. They show as quick-add buttons in tank mixes and recommendations; nothing is added on its own.</p>
   ${[0, 1, 2].map(n => { const a = p.adjuvants?.[n] || {}, al = productList().filter(x => x.id !== p.id).sort((x, y) => (y.type === 'Adjuvant') - (x.type === 'Adjuvant')); return `<div class="mixrow adjrow"><select class="ad-prod" aria-label="Adjuvant ${n + 1}"><option value="">${al.length ? 'Pick an adjuvant…' : 'Add adjuvants to your library first'}</option>${al.map(x => `<option value="${esc(x.id)}" ${x.id === a.productId ? 'selected' : ''}>${esc(x.name)}${x.type ? ' · ' + esc(x.type) : ''}</option>`).join('')}</select><input class="ad-rate" inputmode="decimal" value="${esc(a.rate || '')}" placeholder="Rate" aria-label="Rate"><select class="ad-unit" aria-label="Unit">${UNITS.map(u => `<option ${u === (a.unit || '% v/v') ? 'selected' : ''}>${u}</option>`).join('')}</select><span class="small muted">/ac</span><input class="ad-note" value="${esc(a.note || '')}" placeholder="Note, e.g. required by label" aria-label="Note"></div>`; }).join('')}
-  </div><div class="pest"><h3 style="font-size:20px;margin:16px 0 4px">Rotation restrictions</h3>
+  </div>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Crops and rates</h3>
+  <div class="grid"><div class="pest">${inp('crops', 'Labeled crops', 'placeholder="e.g. soybean, corn, canola"')}</div><div><label for="p_unit">Rate unit (per acre)</label><select id="p_unit">${UNITS.map(u => `<option ${u === (p.unit || 'fl oz') ? 'selected' : ''}>${u}</option>`).join('')}</select></div></div>
+  <div class="grid">${['rate', 'rateMin', 'rateMax'].map((k, n) => `<div class="adjonly"><label for="p_a${k}">${['Usual rate', 'Label lowest', 'Label highest'][n]}</label><input id="p_a${k}" inputmode="decimal" value="${esc(usesOf(p).find(u => !u.crop)?.[k] || usesOf(p)[0]?.[k] || '')}"></div>`).join('')}</div>
+  <div class="pest">
+  <p class="small muted" style="margin:0 0 6px">One row per use on the label. Add a second row for the same crop when the label differs by use, e.g. corn · grain and corn · silage, soybean · conventional and soybean · Roundup Ready, or corn · sweet corn. "Any other crop" covers crops without a row. Rates are per acre, in the unit above. Tap <b>More</b> for season max, PHI, retreat interval and timing; leave anything blank that doesn't apply.</p>
+  <div id="useList">${(usesOf(p).length ? usesOf(p) : [{}]).map(useRow).join('')}</div>
+  <datalist id="useNames">${USE_NAMES.map(n => `<option value="${n}">`).join('')}</datalist>
+  <button type="button" class="btn sm" data-act="useAdd" style="margin-top:6px">+ Add a use</button>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Rotational crop restrictions</h3>
   <p class="small muted" style="margin:0 0 6px">Time from application until each crop can be planted, in months or days as the label gives it. Leave blank for no restriction. Fields this is applied to get a rotation note, and the Crop plan flags conflicts.</p>
   <div class="scroll"><table class="ratetab"><thead><tr><th>Crop</th><th>Interval</th><th>Note (e.g. bioassay, field corn only)</th></tr></thead><tbody>
   ${Object.keys(CROPS).filter(k => k !== 'other').map(k => { const r = p.rotation?.[k] || {}; return `<tr><td><b>${esc(cropLabel(k))}</b></td><td><input class="rot-m" data-crop="${k}" inputmode="decimal" value="${esc(r.months || '')}" aria-label="${esc(cropLabel(k))} interval" style="width:80px;display:inline-block"> <select class="rot-u" data-crop="${k}" style="width:auto;display:inline-block" aria-label="${esc(cropLabel(k))} months or days"><option value="">months</option><option value="days" ${r.unit === 'days' ? 'selected' : ''}>days</option></select></td><td><input class="rot-n" data-crop="${k}" value="${esc(r.note || '')}" aria-label="${esc(cropLabel(k))} note"></td></tr>`; }).join('')}
   </tbody></table></div>
-  <div style="margin-top:8px"><label for="p_rotOther">Other crops</label><input id="p_rotOther" value="${esc(p.rotation?.other || '')}" placeholder="e.g. canola 18 months; dry beans 10 months; potatoes 18 months"></div></div>
-  <div class="pest">  <label style="display:flex;gap:8px;align-items:center;margin-top:12px;color:inherit;font-weight:500"><input type="checkbox" id="p_rup" ${p.rup ? 'checked' : ''}> Restricted use pesticide (RUP)</label></div>
-  <div style="margin-top:12px"><label for="p_notes">Notes</label><textarea id="p_notes" placeholder="Mixing order, adjuvant requirements, rotation restrictions…">${esc(p.notes || '')}</textarea></div>
-  <p class="small muted">Find the label: ${p.epa ? `<a href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA, by reg. no. ↗</a> · ` : ''}${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')}</p>
+  <div style="margin-top:8px"><label for="p_rotOther">Other crops</label><input id="p_rotOther" value="${esc(p.rotation?.other || '')}" placeholder="e.g. canola 18 months; dry beans 10 months; potatoes 18 months"></div>
+  </div>
+  <h3 class="lblsec" style="font-size:20px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px">Your information</h3>
+  <p class="small muted" style="margin:0 0 6px">Not from the label: your own notes, ratings and prices.</p>
+  <div class="pest">
+  <h4 style="margin:8px 0 4px">Traits and drift</h4>
+  <p class="small muted" style="margin:0 0 6px">Safe over the top on crops tolerant to (by active ingredient). A recommendation on a field whose traits don't give that tolerance is flagged as a possible concern; burndown, preplant and preharvest uses aren't flagged. Example: glufosinate covers LibertyLink, Enlist E3 and XtendFlex.</p>
+  <div class="row">${Object.entries(TOL).map(([k, l]) => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="p-tolai" value="${k}" ${tolAIOf(p).includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+  <p class="small muted" style="margin:10px 0 6px">How each neighboring crop or land use handles drift from this product. Sides of the field map on recommendations are colored to match: red sensitive, yellow caution, green not sensitive. A sensitive crop with one of the safe traits above shows green; with no trait recorded it shows yellow.</p>
+  <div class="driftgrid">${Object.entries(driftSites()).map(([k, l]) => `<label class="dsite"><span>${esc(l)}</span><select class="p-drift" data-site="${k}" aria-label="${esc(l)} drift"><option value="">—</option>${Object.entries(DRIFT).map(([v, t]) => `<option value="${v}" ${p.drift?.[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
+  ${ratingsBox(p)}
+  ${priceBox(p)}
+  </div>
+  <div style="margin-top:12px"><label for="p_notes">Notes</label><textarea id="p_notes" placeholder="Mixing order, adjuvant requirements, rotation restrictions…">${esc(p.notes || '')}</textarea></div>  <p class="small muted">Find the label: ${p.epa ? `<a href="${eaLink(p.epa)}" target="_blank" rel="noopener">EPA, by reg. no. ↗</a> · ` : ''}${LABEL_SITES.map(([l, u]) => `<a href="${u}" target="_blank" rel="noopener">${l} ↗</a>`).join(' · ')}</p>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save product</button><button class="btn" type="button" data-act="products">Cancel</button>${view.id ? `<button class="btn" type="button" data-act="dupProduct" data-id="${esc(view.id)}">Duplicate</button>` : ''}${view.id ? `<button class="btn warn" type="button" data-act="delProduct" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'P' + view.id ? 'Tap again to delete' : 'Delete product'}</button>` : ''}</div></form>`;
 }
 /* EPA's Pesticide Product Label System (PPLS) data service: public, by registration number or product name. */
