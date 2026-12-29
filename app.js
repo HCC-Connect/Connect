@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29i'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29j'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -104,7 +104,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['fuAdd', 'fuDel', 'fuDone', 'scanDel', 'locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['vtClear', 'fuAdd', 'fuDel', 'fuDone', 'scanDel', 'locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -645,7 +645,7 @@ function fieldForm() {
 // Field form: this season's varieties from the library, and herbicide traits for the crop.
 function fieldVarBox(crop, k) {
   const vl = varList(crop), have = k.traits || [];
-  return `${vl.length ? `<label>${season} varieties planted (pick any)</label><div class="row" style="margin-bottom:8px">${vl.map(x => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="f-var" value="${esc(x.id)}" ${(k.varieties || []).includes(x.id) ? 'checked' : ''}> ${esc(varName(x))}${(x.traits || []).length ? ` <span class="small muted">(${esc(x.traits.join(', '))})</span>` : ''}</label>`).join('')}</div>` : isBoss() ? `<p class="small muted" style="margin:0 0 6px">Add varieties under Products → Varieties to pick them here.</p>` : ''}
+  return `${vl.length ? `<label>${season} varieties planted (pick any)</label><div class="row" style="margin-bottom:8px">${vl.map(x => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="f-var" value="${esc(x.id)}" ${(k.varieties || []).includes(x.id) ? 'checked' : ''}> ${esc(varName(x))}${(x.traits || []).length || varTraitLine(x) ? ` <span class="small muted">(${esc([...(x.traits || []), varTraitLine(x)].filter(Boolean).join(' · '))})</span>` : ''}</label>`).join('')}</div>` : isBoss() ? `<p class="small muted" style="margin:0 0 6px">Add varieties under Products → Varieties to pick them here.</p>` : ''}
   <label>${season} herbicide traits${vl.length ? ' (varieties you pick add theirs)' : ''}</label><div class="row">${traitBoxes('f-trait', traitsForCrop(crop, have), have)}</div>`;
 }
 function saveField() {
@@ -953,6 +953,55 @@ const tolText = p => [...(p.tolAI || []).map(a => TOL[a].split(' (')[0].replace(
 const tolAIOf = p => p.tolAI || ((p.tolTraits || []).length ? Object.keys(TOL).filter(a => p.tolTraits.every(t => (TRAIT_TOL[t] || []).includes(a))) : []);
 const traitBoxes = (cls, list, have) => list.map(t => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 10px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="${cls}" value="${esc(t)}" ${have.includes(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('');
 
+/* ---------- Variety traits and ratings, by crop ---------- */
+// multi = tick any · one = pick one · text = type it · ratings = the seed company's numbers
+const VTRAITS = {
+  corn: [['above', 'Above-ground insect protection', 'multi', ['European corn borer (Bt)', 'Corn earworm / fall armyworm', 'Western bean cutworm (Vip3A)', 'None']],
+    ['below', 'Below-ground (rootworm) protection', 'one', ['None', 'Bt rootworm, one mode', 'Rootworm, multiple modes (incl. RNAi)']],
+    ['pkg', 'Trait package', 'text', 'e.g. VT2P, SmartStax PRO, Qrome, Viptera'], ['refuge', 'Refuge', 'one', ['Refuge-in-bag', 'Structured refuge needed', 'Not needed']],
+    ['other', 'Other', 'multi', ['Drought tolerant', 'Non-GMO / food grade', 'Specialty (e.g. Enogen, waxy)']],
+    ['ratings', 'Ratings', ['Goss\'s wilt', 'Northern corn leaf blight', 'Gray leaf spot', 'Tar spot', 'Stalk strength', 'Root strength', 'Drydown', 'Emergence']]],
+  soybean: [['scn', 'SCN resistance source', 'one', ['PI 88788', 'Peking', 'PI 89772', 'PI 437654 (CystX)', 'Susceptible / none']],
+    ['rps', 'Phytophthora resistance genes', 'multi', ['Rps1a', 'Rps1c', 'Rps1k', 'Rps3a', 'Rps6', 'Rps8']], ['oil', 'Oil profile', 'one', ['Standard', 'High oleic']],
+    ['ratings', 'Ratings', ['Iron deficiency chlorosis (IDC)', 'White mold', 'Sudden death syndrome', 'Brown stem rot', 'Phytophthora field tolerance', 'Standability']]],
+  sugarbeet: [['res', 'Resistance / tolerance', 'multi', ['Rhizomania', 'Rhizoctonia', 'Aphanomyces', 'Cercospora', 'Fusarium', 'Beet cyst nematode']],
+    ['ratings', 'Ratings', ['Cercospora leaf spot', 'Rhizoctonia', 'Aphanomyces', 'Rhizomania', 'Fusarium yellows', 'Recoverable sugar']]],
+  wheat: [['class', 'Class', 'one', ['Hard red spring', 'Durum', 'Hard red winter', 'Hard white']], ['ins', 'Insect tolerance', 'multi', ['Wheat midge tolerant (Sm1 blend)', 'Wheat stem sawfly (solid stem)']],
+    ['ratings', 'Ratings', ['Scab (Fusarium head blight)', 'Leaf rust', 'Stem rust', 'Stripe rust', 'Tan spot', 'Bacterial leaf streak', 'Straw strength', 'Protein', 'Test weight']]],
+  sunflower: [['type', 'Type', 'one', ['Oil, high oleic', 'Oil, NuSun (mid oleic)', 'Oil, linoleic', 'Confection']], ['res', 'Resistance / tolerance', 'multi', ['Downy mildew', 'Rust', 'Sclerotinia', 'Verticillium wilt']],
+    ['ratings', 'Ratings', ['Downy mildew', 'Rust', 'Sclerotinia head rot', 'Stalk strength']]],
+  canola: [['res', 'Resistance / tolerance', 'multi', ['Blackleg', 'Clubroot', 'Pod shatter']], ['bl', 'Blackleg resistance groups', 'text', 'e.g. A, C'],
+    ['ratings', 'Ratings', ['Blackleg', 'Sclerotinia', 'Lodging']]],
+  drybean: [['class', 'Market class', 'one', ['Pinto', 'Navy', 'Black', 'Light red kidney', 'Dark red kidney', 'Great Northern', 'Small red', 'Pink', 'Other']],
+    ['res', 'Traits', 'multi', ['Upright / direct harvest', 'White mold tolerant', 'Common bacterial blight', 'Anthracnose', 'Rust', 'Bean common mosaic virus']],
+    ['ratings', 'Ratings', ['White mold', 'Common bacterial blight', 'Anthracnose', 'Rust', 'Standability']]]
+};
+function varTraitsBox(crop, x = {}) {
+  const l = VTRAITS[crop]; if (!l) return '';
+  const t = x.vt || {}, r = x.vr || {}, chk = (cls, k, v, on, type = 'checkbox') => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 4px 0;color:inherit;font-weight:500"><input type="${type}" class="${cls}" name="vt-${k}" data-k="${k}" value="${esc(v)}" ${on ? 'checked' : ''}> ${esc(v)}</label>`;
+  return `<h3 style="font-size:20px;margin:16px 0 4px">${esc(cropLabel(crop))} traits and ratings</h3>
+  ${l.map(([k, label, type, opts]) => type === 'multi' ? `<label>${esc(label)}</label><div class="row" style="margin-bottom:6px">${opts.map(o => chk('vt-m', k, o, (t[k] || []).includes(o))).join('')}</div>`
+    : type === 'one' ? `<label>${esc(label)}</label><div class="row" style="margin-bottom:6px">${opts.map(o => chk('vt-o', k, o, t[k] === o, 'radio')).join('')}${t[k] ? `<button type="button" class="btn sm" data-act="vtClear" data-id="${k}">Clear</button>` : ''}</div>`
+    : type === 'text' ? `<div style="margin-bottom:6px"><label for="vt_${k}">${esc(label)}</label><input id="vt_${k}" class="vt-t" data-k="${k}" value="${esc(t[k] || '')}" placeholder="${esc(opts)}"></div>`
+    : `<label style="margin-top:6px">${esc(label)} <span class="small muted" style="font-weight:500">(the seed company's numbers)</span></label>
+      <div class="row" style="margin-bottom:6px"><span class="small">Scale:</span><select id="y_scale" style="width:auto">${[['', 'not set'], ['1best', '1 = best'], ['9best', '9 = best']].map(([v, s]) => `<option value="${v}" ${(x.scale || '') === v ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div class="driftgrid">${type.map(n => `<label class="dsite"><span>${esc(n)}</span><input class="vt-r" data-k="${esc(n)}" value="${esc(r[n] || '')}" style="width:70px" inputmode="decimal" aria-label="${esc(n)} rating"></label>`).join('')}</div>`).join('')}`;
+}
+function readVarTraits() {
+  const vt = {}, vr = {};
+  document.querySelectorAll('.vt-m:checked').forEach(c => (vt[c.dataset.k] = vt[c.dataset.k] || []).push(c.value));
+  document.querySelectorAll('.vt-o:checked').forEach(c => vt[c.dataset.k] = c.value);
+  document.querySelectorAll('.vt-t').forEach(c => { if (c.value.trim()) vt[c.dataset.k] = c.value.trim(); });
+  document.querySelectorAll('.vt-r').forEach(c => { if (c.value.trim()) vr[c.dataset.k] = c.value.trim(); });
+  return { vt, vr, scale: document.getElementById('y_scale')?.value || '' };
+}
+// One line for lists: "SCN PI 88788 · Rps1k, Rps3a · IDC 3, White mold 4 (1 = best)"
+function varTraitLine(x) {
+  const l = VTRAITS[x.crop] || [], t = x.vt || {}, r = Object.entries(x.vr || {});
+  const parts = l.filter(([k, , type]) => typeof type === 'string' && t[k] && (!Array.isArray(t[k]) || t[k].length)).map(([k, label]) => `${k === 'scn' ? 'SCN ' : ''}${Array.isArray(t[k]) ? t[k].join(', ') : t[k]}`);
+  return [...parts, r.length ? r.map(([k, v]) => `${k} ${v}`).join(', ') + (x.scale ? ` (${x.scale === '1best' ? '1' : '9'} = best)` : '') : ''].filter(Boolean).join(' · ');
+}
+
 // Variety library: entered once, picked on fields; a field's traits fill in from its varieties.
 const varList = crop => [...varieties.values()].filter(x => !crop || x.crop === crop).sort((a, b) => (a.company + a.name).localeCompare(b.company + b.name));
 const varName = x => [x.company, x.name].filter(Boolean).join(' ');
@@ -960,7 +1009,7 @@ function varietiesView(tabs) {
   const boss = isBoss(), q = pq.toLowerCase(), l = varList().filter(x => !q || [x.name, x.company, cropLabel(x.crop), ...(x.traits || []), x.features].join(' ').toLowerCase().includes(q));
   return `<div class="title"><h2>Varieties</h2>${boss ? '<button class="btn go" data-act="newVariety">+ New variety</button>' : ''}</div>${tabs}
   <div class="list">${l.map(x => `<button class="item" data-act="${boss ? 'editVariety' : 'pTab'}" data-id="${boss ? esc(x.id) : 'varieties'}"><div><h3>${esc(varName(x))}</h3><div class="small muted">${esc([cropLabel(x.crop), x.maturity].filter(Boolean).join(' · '))}</div>
-    <div class="small">${(x.traits || []).length ? `<b class="trait" style="margin:0">${esc(x.traits.join(' · '))}</b> ` : ''}${esc(x.features || '')}</div></div></button>`).join('')
+    <div class="small">${(x.traits || []).length ? `<b class="trait" style="margin:0">${esc(x.traits.join(' · '))}</b> ` : ''}${esc([varTraitLine(x), x.features].filter(Boolean).join(' · '))}</div></div></button>`).join('')
     || `<div class="empty"><h2>No varieties${q ? ' match' : ' yet'}</h2><p class="muted">${boss ? 'Add the hybrids and varieties your growers plant, with traits and features. Then pick them on each field and the traits fill in.' : 'Hoversten Crop Consulting sets these up.'}</p></div>`}</div>`;
 }
 function varietyForm() {
@@ -971,14 +1020,15 @@ function varietyForm() {
     <div><label for="y_crop">Crop</label><select id="y_crop">${cropKeys().filter(k => k !== 'fallow').map(k => `<option value="${k}" ${k === x.crop ? 'selected' : ''}>${esc(cropLabel(k))}</option>`).join('')}</select></div>
     <div><label for="y_maturity">Maturity</label><input id="y_maturity" value="${esc(x.maturity || '')}" placeholder="e.g. 0.9 RM, 85-day, 2,200 GDU"></div>
     <div style="grid-column:1/-1"><label>Herbicide traits</label><div class="row" id="yTraits">${traitBoxes('y-trait', traitsForCrop(x.crop, x.traits || []), x.traits || [])}</div></div>
-    <div style="grid-column:1/-1"><label for="y_features">Other traits and features</label><input id="y_features" value="${esc(x.features || '')}" placeholder="e.g. Bt rootworm + above-ground, IDC 4, Rps1k, SCN PI 88788, white mold 5"></div>
+    <div style="grid-column:1/-1" id="yMore">${varTraitsBox(x.crop, x)}</div>
+    <div style="grid-column:1/-1"><label for="y_features">Other notes on traits and features</label><input id="y_features" value="${esc(x.features || '')}" placeholder="Anything not covered above"></div>
     <div style="grid-column:1/-1"><label for="y_notes">Notes</label><textarea id="y_notes">${esc(x.notes || '')}</textarea></div></div>
     <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save variety</button><button class="btn" type="button" data-act="products">Cancel</button>
     ${view.id ? `<button class="btn warn" type="button" data-act="delVariety" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'y' + view.id ? 'Tap again to delete' : 'Delete'}</button>` : ''}</div></form>`;
 }
 function saveVariety() {
   const g = k => document.getElementById('y_' + k)?.value.trim() || '', base = view.id ? varieties.get(view.id) : { id: uid() };
-  const o = { ...base, name: g('name'), company: g('company'), crop: g('crop'), maturity: g('maturity'), features: g('features'), notes: g('notes'), traits: [...document.querySelectorAll('.y-trait:checked')].map(c => c.value) };
+  const o = { ...base, name: g('name'), company: g('company'), crop: g('crop'), maturity: g('maturity'), features: g('features'), notes: g('notes'), traits: [...document.querySelectorAll('.y-trait:checked')].map(c => c.value), ...readVarTraits() };
   if (!o.name) { toast('Name the variety'); return; }
   put('varieties', o); toast('Variety saved'); ptab = 'varieties'; go({ name: 'products' });
 }
@@ -3037,6 +3087,7 @@ const acts = {
   rmSample: () => { const gs = [...growerRecs.values()].filter(g => /^Sample\b/i.test(g.name || '')), ids = new Set(gs.map(g => g.id)); if (!gs.length) { toast('No sample data found'); return; }
     if (armed !== 'rmS') { armed = 'rmS'; render(); return; } armed = null;
     [...visits.values()].filter(v => ids.has(v.growerId)).forEach(v => del('visits', v.id)); [...fields.values()].filter(f => ids.has(f.growerId)).forEach(f => del('fields', f.id)); gs.forEach(g => del('growers', g.id)); toast('Sample data removed'); render(); },
+  vtClear: k => document.querySelectorAll(`.vt-o[data-k="${k}"]`).forEach(c => c.checked = false),
   fuAdd: () => { document.getElementById('fuList').insertAdjacentHTML('beforeend', fuRow({})); [...document.querySelectorAll('.fu-text')].pop()?.focus(); },
   fuDel: (_, b) => b.closest('.furow').remove(),
   fuDone: k => { const [nid, uidd] = k.split('|'), n = notes.get(nid); if (!n) return; put('notes', { ...n, follow: (n.follow || []).map(u => u.id === uidd ? { ...u, done: true, doneAt: today() } : u) }); toast('Done'); render(); },
@@ -3178,7 +3229,7 @@ app.addEventListener('change', async e => {
   if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
   if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
   if (id === 'f_crop') { const b = document.getElementById('fVarBox'); if (b) { const have = [...document.querySelectorAll('.f-trait:checked')].map(c => c.value), vids = [...document.querySelectorAll('.f-var:checked')].map(c => c.value); b.innerHTML = fieldVarBox(e.target.value, { traits: have, varieties: vids }); } return; }
-  if (id === 'y_crop') { const b = document.getElementById('yTraits'); if (b) { const have = [...document.querySelectorAll('.y-trait:checked')].map(c => c.value); b.innerHTML = traitBoxes('y-trait', traitsForCrop(e.target.value, have), have); } return; }
+  if (id === 'y_crop') { const b = document.getElementById('yTraits'); if (b) { const have = [...document.querySelectorAll('.y-trait:checked')].map(c => c.value); b.innerHTML = traitBoxes('y-trait', traitsForCrop(e.target.value, have), have); } const mb = document.getElementById('yMore'); if (mb) mb.innerHTML = varTraitsBox(e.target.value, {}); return; }
   if (e.target.classList.contains('u-crop')) { const r = e.target.closest('.userow'); if (r) { const u = readUseRow(r); u.crop = e.target.value; r.outerHTML = useRow(u); } return; }
   if (id === 'p_type') { document.getElementById('pform')?.classList.toggle('adj', e.target.value === 'Adjuvant'); return; }
   if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); const y = yearOf(v ? v.date : rdraft.date || today()); useMix(e.target.value, rdraft, cropOf(f, y) || '', traitsOf(f, y)); } else { readVisit(); const ff = fields.get(draft.fieldId), y = yearOf(draft.date); useMix(e.target.value, null, cropOf(ff, y) || '', traitsOf(ff, y)); } render(); return; }
