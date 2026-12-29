@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29q'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29r'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -801,6 +801,7 @@ function visitForm() {
     ${!isBoss() ? '<p class="small muted" style="margin:0">Recommendations for the grower are added by Hoversten Crop Consulting when they review this report.</p>' : ''}
     ${isBoss() ? `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>` : ''}
     ${!isBoss() ? '' : mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : isBoss() ? '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>' : ''}
+    ${isBoss() && productList().length ? `<label for="v_addprod" style="margin-top:8px">${d.mix ? 'Add a product' : 'Or add products one at a time'}</label><select id="v_addprod"><option value="">+ Add a product…</option>${prodOptions()}</select>` : ''}
     ${isBoss() && d.mix ? visitMixTable(d, f, { fl: f?.id ? [f] : [], date: d.date || today(), skipOf: () => 'visit:' + d.id, nbOf: () => nbList(d) }) : ''}
     ${isBoss() ? `<label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>` : ''}
     <label for="v_notes" style="margin-top:10px">Internal notes (not in grower report)</label><textarea id="v_notes" style="min-height:60px">${esc(d.notes || '')}</textarea></div>
@@ -2488,7 +2489,19 @@ function mixStep(i) {
 const ADJ_KINDS = ['Nonionic surfactant (NIS)', 'Crop oil concentrate (COC)', 'Methylated seed oil (MSO)', 'High surfactant oil (HSOC)', 'AMS / water conditioner', 'Drift reduction', 'Deposition aid', 'Compatibility agent', 'Defoamer', 'Buffer / acidifier', 'Sticker / spreader', 'Other'];
 const applesSort = items => items.map((x, k) => [x, k]).sort((a, b) => mixStep(a[0]) - mixStep(b[0]) || a[1] - b[1]).map(([x]) => x);
 const stepLabel = i => { const s = mixStep(i), g = grpOf(i); return (g ? `Group ${g} · ` : '') + (s === 6.5 ? 'Formulation not set' : APPLES.find(a => a[0] === s)[1]); };
-const mixWording = m => m.recText || `Apply ${m.name}: ${applesSort(m.items).map(i => `${i.name} at ${i.rate} ${i.unit === '% v/v' ? '% v/v' : i.unit + '/ac'}`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
+// Products for the "+ Add a product" picker, grouped by type.
+const prodOptions = () => { const by = {}; productList().forEach(p => (by[p.type || 'Other'] = by[p.type || 'Other'] || []).push(p)); return Object.entries(by).map(([t, l]) => `<optgroup label="${esc(t)}">${l.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</optgroup>`).join(''); };
+// Adds one product to a recommendation's tank mix (starting one if there isn't any).
+function addProduct(d, pid, crop, traits) {
+  const p = products.get(pid); if (!p) return; const before = d.mix ? mixWording(d.mix) : null;
+  if (!d.mix) d.mix = { name: 'Products', carrier: p.water || '', nozzle: p.nozzle || '', crop: crop || '', items: [] };
+  if (d.mix.items.some(i => i.productId === pid)) { toast(`${p.name} is already in this recommendation`); return; }
+  const useId = pickUse(p, crop, traits), R = rateFor(p, crop, useId);
+  d.mix.items = applesSort([...d.mix.items, snapItem({ productId: pid, rate: R.rate || '', unit: p.unit }, crop, useId)]);
+  if (d.mix.mixId) { d.mix.name = d.mix.name.endsWith(' + more') ? d.mix.name : d.mix.name + ' + more'; delete d.mix.mixId; }
+  if (!(d.rec || '').trim() || (d.rec || '').trim() === before) d.rec = mixWording(d.mix);
+}
+const mixWording = m => m.recText || `Apply ${m.name === 'Products' ? '' : m.name + ': '}${applesSort(m.items).map(i => `${i.name} at ${i.rate} ${i.unit === '% v/v' ? '% v/v' : i.unit + '/ac'}`).join(' + ')}${m.carrier ? ` in ${m.carrier} gal/ac water` : ''}.`;
 // A mix can be kept to certain growers or farms (scope: "growerId|farm", farm blank = the whole operation). Empty scope = every farm.
 const mixFits = (m, f) => !(m.scope || []).length || (f && (m.scope.includes(`${f.growerId}|`) || m.scope.includes(`${f.growerId}|${f.farm || ''}`)));
 const scopeLabel = m => (m.scope || []).map(k => { const [gid, fm] = k.split('|'); const g = growerRecs.get(gid)?.name || 'Unknown grower'; return fm ? `${g} · ${fm}` : `${g} (all farms)`; }).join(', ');
@@ -2550,6 +2563,7 @@ const recTitle = r => r.title || recFields(r).map(f => f.name).join(', ') || 'Re
 function recBody(d, crop, acres, f, ctx) {
   return `<div class="row no-print" style="margin:0 0 10px"><span class="small muted">NDSU guides:</span>${guideLinks(4)}</div>
   ${mixes.size ? `<label for="v_mix">Use a tank mix</label><select id="v_mix"><option value="">${d.mix ? 'Replace with another tank mix…' : 'Pick a tank mix…'}</option>${mixOptions(crop, f)}</select>` : '<p class="small muted" style="margin:0 0 8px">Set up tank mixes under <b>Products</b> to add one here in two taps.</p>'}
+  ${productList().length ? `<label for="v_addprod" style="margin-top:8px">${d.mix ? 'Add a product' : 'Or add products one at a time'}</label><select id="v_addprod"><option value="">+ Add a product…</option>${prodOptions()}</select>` : ''}
   ${d.mix ? visitMixTable(d, { acres: acres ? fmtN(acres) : '' }, ctx) : ''}
   <label for="v_rec" style="margin-top:10px">Recommendation for the grower</label><textarea id="v_rec" placeholder="What you recommend, product and rate if applicable, timing, and what to watch for">${esc(d.rec || '')}</textarea>`;
 }
@@ -2573,6 +2587,15 @@ function recForm() {
       <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="report" data-id="${esc(view.vid)}">Cancel</button></div></form>`;
   }
   const g = growerRecs.get(d.growerId), fl = g ? [...fields.values()].filter(f => f.growerId === g.id && (isCurrent(f) || d.fieldIds.includes(f.id))).sort((a, b) => ((a.farm || '') + a.name).localeCompare((b.farm || '') + b.name)) : [];
+  after = () => {   // pick fields on a map: tap to tick or untick
+    const el = document.getElementById('rpmap'); if (!el) return;
+    const m = M.makeMap(el); maps.push(m); const b = [];
+    fl.forEach(f => { const p = geomOf(f), on = d.fieldIds.includes(f.id), col = on ? '#e6bf45' : '#ffffff'; let sh;
+      if (p.length) { sh = L.polygon(M.toLL(p), { color: col, weight: on ? 4 : 2, fillColor: on ? '#e6bf45' : '#ffffff', fillOpacity: on ? .45 : .12 }); b.push(...M.toLL(p).flat(2)); }
+      else { const c = locOf(f); if (!c) return; sh = L.circleMarker([c.lat, c.lng], { radius: 11, color: '#fff', weight: 3, fillColor: on ? '#e6bf45' : '#888', fillOpacity: 1 }); b.push([c.lat, c.lng]); }
+      sh.bindTooltip(esc(f.name), { permanent: true, direction: 'center', className: 'flabel' }).on('click', () => { readRec(); d.fieldIds = on ? d.fieldIds.filter(x => x !== f.id) : [...d.fieldIds, f.id]; render(); }).addTo(m); });
+    b.length > 1 ? m.fitBounds(b, { padding: [24, 24], maxZoom: 17 }) : b.length && m.setView(b[0], 15);
+  };
   const sel = fl.filter(f => d.fieldIds.includes(f.id)), acres = acresOf(sel), yr = yearOf(d.date || today()), crop = sel.length ? cropOf(sel[0], yr) || 'other' : 'other';
   return `<div class="title"><h2>${view.id ? 'Edit recommendation' : 'New recommendation'}</h2></div>
   <form id="rform" class="sec"><div class="grid">
@@ -2580,7 +2603,7 @@ function recForm() {
     <div><label for="r_date">Date</label><input id="r_date" type="date" value="${esc(d.date || today())}"></div>
     <div><label for="r_applyBy">Apply by (optional)</label><input id="r_applyBy" type="date" value="${esc(d.applyBy || '')}"></div>
     <div><label for="r_title">Title (optional)</label><input id="r_title" value="${esc(d.title || '')}" placeholder="e.g. Fungicide for Cercospora"></div></div>
-  ${g ? `<label style="margin-top:12px">Fields${sel.length ? ` · ${sel.length} picked, ${fmtN(acres)} ac` : ''}</label><div class="fpick">${fl.map(f => `<label class="chk"><input type="checkbox" class="r-f" value="${esc(f.id)}" ${d.fieldIds.includes(f.id) ? 'checked' : ''}> <span><b>${esc(f.name)}</b> <span class="small muted">${esc([f.farm, cropLabel(cropOf(f, yr)), f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</span>${traitTag(f, yr)}</span></label>`).join('') || '<p class="small muted">This grower has no fields yet.</p>'}</div>` : '<p class="small muted" style="margin:10px 0 0">Pick a grower to choose fields.</p>'}
+  ${g ? `<label style="margin-top:12px">Fields${sel.length ? ` · ${sel.length} picked, ${fmtN(acres)} ac` : ''}</label>${fl.some(f => geomOf(f).length || locOf(f)) ? '<div id="rpmap" class="lmap" style="height:320px;margin-bottom:8px"></div><p class="small muted" style="margin:-2px 0 6px">Tap a field on the map, or tick it in the list.</p>' : ''}<div class="fpick">${fl.map(f => `<label class="chk"><input type="checkbox" class="r-f" value="${esc(f.id)}" ${d.fieldIds.includes(f.id) ? 'checked' : ''}> <span><b>${esc(f.name)}</b> <span class="small muted">${esc([f.farm, cropLabel(cropOf(f, yr)), f.acres ? f.acres + ' ac' : ''].filter(Boolean).join(' · '))}</span>${traitTag(f, yr)}</span></label>`).join('') || '<p class="small muted">This grower has no fields yet.</p>'}</div>` : '<p class="small muted" style="margin:10px 0 0">Pick a grower to choose fields.</p>'}
   <div style="margin-top:12px">${recBody(d, crop, acres, sel[0], { fl: sel, date: d.applyBy || d.date || today(), skipOf: x => `rec:${d.id}:${x.id}` })}</div>
   <div style="margin-top:10px"><label for="r_notes">Internal notes (not shown to the grower)</label><textarea id="r_notes" style="min-height:50px">${esc(d.notes || '')}</textarea></div>
   <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save recommendation</button><button class="btn" type="button" data-act="${view.id ? 'rec' : 'recsList'}" data-id="${esc(view.id || '')}">Cancel</button>${view.id ? `<button class="btn warn" type="button" data-act="delRec" data-id="${esc(view.id)}" style="margin-left:auto">${armed === 'Q' + view.id ? 'Tap again to delete' : 'Delete'}</button>` : ''}</div></form>`;
@@ -3420,6 +3443,11 @@ app.addEventListener('change', async e => {
   if (id === 'y_crop') { const b = document.getElementById('yTraits'); if (b) { const have = [...document.querySelectorAll('.y-trait:checked')].map(c => c.value); b.innerHTML = traitBoxes('y-trait', traitsForCrop(e.target.value, have), have); } const mb = document.getElementById('yMore'); if (mb) mb.innerHTML = varTraitsBox(e.target.value, {}); return; }
   if (e.target.classList.contains('u-crop')) { const r = e.target.closest('.userow'); if (r) { const u = readUseRow(r); u.crop = e.target.value; r.outerHTML = useRow(u); } return; }
   if (id === 'p_type') { document.getElementById('pform')?.classList.toggle('adj', e.target.value === 'Adjuvant'); return; }
+  if (id === 'v_addprod' && e.target.value) {
+    if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]), y = yearOf(v ? v.date : rdraft.date || today()); addProduct(rdraft, e.target.value, cropOf(f, y) || '', traitsOf(f, y)); }
+    else { readVisit(); const ff = fields.get(draft.fieldId), y = yearOf(draft.date); addProduct(draft, e.target.value, cropOf(ff, y) || '', traitsOf(ff, y)); }
+    render(); return;
+  }
   if (id === 'v_mix' && e.target.value) { if (view.name === 'recForm') { readRec(); const v = rdraft.kind === 'visit' ? visits.get(view.vid) : null, f = fields.get(v ? v.fieldId : rdraft.fieldIds?.[0]); const y = yearOf(v ? v.date : rdraft.date || today()); useMix(e.target.value, rdraft, cropOf(f, y) || '', traitsOf(f, y)); } else { readVisit(); const ff = fields.get(draft.fieldId), y = yearOf(draft.date); useMix(e.target.value, null, cropOf(ff, y) || '', traitsOf(ff, y)); } render(); return; }
   if (view.name === 'recForm' && (id === 'r_grower' || e.target.classList.contains('r-f'))) { readRec(); if (id === 'r_grower') rdraft.fieldIds = []; render(); return; }
   if (id === 'h_type') { const keep = ['year', 'date', 'details'].map(k => [k, document.getElementById('h_' + k)?.value || '']); view.htype = e.target.value; render(); keep.forEach(([k, val]) => { const x = document.getElementById('h_' + k); if (x) x.value = val; }); return; }
