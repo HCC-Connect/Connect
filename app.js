@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29h'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29i'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1125,7 +1125,7 @@ function reportBody(v, img = id => '', liveMap = false) {
   ${nbShow.length ? `<div class="${labels.length && !its ? 'no-print' : ''}"><h3 style="font-size:20px;margin:14px 0 6px">Surrounding fields</h3>
   ${its ? driftTable(nbShow, its, nbNotes) : `<table><thead><tr><th>Side</th><th>Crop / land use</th>${nbNotes ? '<th class="no-print">Internal comment</th>' : ''}</tr></thead><tbody>${nbShow.map(x => `<tr><td>${dirName(x.dir)}</td><td>${esc(x.crop || '—')}</td>${nbNotes ? `<td class="no-print">${esc(x.note || '')}</td>` : ''}</tr>`).join('')}</tbody></table>`}${its ? driftKey() : ''}</div>` : ''}
   ${v.rec || v.mix?.items?.length ? `<h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${v.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(v.rec)}</p>` : ''}
-  ${v.mix?.items?.length ? reportMixTable(v, f) + `<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>` : ''}` : ''}
+  ${v.mix?.items?.length ? reportMixTable(v, f) : ''}<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>` : ''}
   ${(v.photos || []).length && staff() ? `<h3 style="font-size:22px;margin:18px 0 6px">Photos</h3><div class="photos">${v.photos.map(p => liveMap ? `<img data-photo="${esc(p)}" alt="Field photo">` : `<img src="${img(p)}" alt="Field photo">`).join('')}</div>` : ''}`;
 }
 function report() {
@@ -2395,7 +2395,8 @@ function recDoc(r, S) {
   <h3 style="font-size:22px;margin:18px 0 6px">Recommendation</h3>${r.rec ? `<p style="white-space:pre-wrap;margin:0">${esc(r.rec)}</p>` : ''}
   ${r.mix?.items?.length ? reportMixTable({ mix: r.mix }, { acres: acres ? fmtN(acres) : '' }) : ''}
   ${(() => { if (!r.mix?.items?.length) return ''; const its = r.mix.items, nbs = fl.map(f => [f, nbForField(f, yr)]).filter(([, nb]) => nb.length), map = driftMap(fl, yr, its);
-    return `${map ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map and neighbors</h3>${map}` : ''}${nbs.map(([f, nb]) => `<h3 style="font-size:18px;margin:12px 0 4px">Around ${esc(f.name)}</h3>${driftTable(nb, its, false)}`).join('')}${nbs.length ? driftKey() : map ? '<p class="small muted">No neighboring crops recorded yet. They come from the latest scouting visit to each field this season.</p>' : ''}<p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>`; })()}
+    return `${map ? `<h3 style="font-size:22px;margin:18px 0 6px">Field map and neighbors</h3>${map}` : ''}${nbs.map(([f, nb]) => `<h3 style="font-size:18px;margin:12px 0 4px">Around ${esc(f.name)}</h3>${driftTable(nb, its, false)}`).join('')}${nbs.length ? driftKey() : map ? '<p class="small muted">No neighboring crops recorded yet. They come from the latest scouting visit to each field this season.</p>' : ''}`; })()}
+  <p class="small" style="margin:8px 0 0"><b>Drift:</b> ${DRIFT_NOTE}</p>
   ${S && r.notes ? `<div class="no-print" style="margin-top:14px"><h3 style="font-size:18px;margin:0 0 4px">Internal notes</h3><p style="margin:0;white-space:pre-wrap">${esc(r.notes)}</p></div>` : ''}`;
 }
 function recSendBox(r) {
