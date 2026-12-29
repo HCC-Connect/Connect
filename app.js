@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29l'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29m'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1491,8 +1491,8 @@ async function nwsWeather(lat, lng) {
     + ` (NWS ${sid}${ob.timestamp ? ', ' + new Date(ob.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''})`;
 }
 /* ---------- Map layers: planting, variety, fertilizer, zone and yield maps on a field ---------- */
-const LKINDS = { planting: 'Planting / as-planted', variety: 'Variety', fert: 'Fertilizer / Rx', zone: 'Zones', yield: 'Yield', soil: 'Soil samples', other: 'Other' };
-const guessKind = n => /variet|hybrid/i.test(n) ? 'variety' : /plant|seed/i.test(n) ? 'planting' : /fert|nitrogen|potash|phos|\brx\b|presc|urea|lime/i.test(n) ? 'fert' : /zone|\bmz\b/i.test(n) ? 'zone' : /yield|harvest/i.test(n) ? 'yield' : /soil|sample|grid/i.test(n) ? 'soil' : 'other';
+const LKINDS = { planting: 'Planting / as-planted', population: 'Population', variety: 'Variety', fert: 'Fertilizer / Rx', zone: 'Zones', yield: 'Yield', soil: 'Soil samples', other: 'Other' };
+const guessKind = n => /popul|\bpop\b/i.test(n) ? 'population' : /variet|hybrid/i.test(n) ? 'variety' : /plant|seed/i.test(n) ? 'planting' : /fert|nitrogen|potash|phos|\brx\b|presc|urea|lime/i.test(n) ? 'fert' : /zone|\bmz\b/i.test(n) ? 'zone' : /yield|harvest/i.test(n) ? 'yield' : /soil|sample|grid/i.test(n) ? 'soil' : 'other';
 const fieldLayers = fid => [...layers.values()].filter(l => l.fieldId === fid).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (a.name || '').localeCompare(b.name || ''));
 const layerOn = new Set();   // layers switched on, this session
 let aligning = null;          // { id, b } while lining up a picture over the field
