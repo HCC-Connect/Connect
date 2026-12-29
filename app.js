@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29m'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29n'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1547,6 +1547,8 @@ function fieldBounds(f, aspect) {
   let W, H; if (aspect > Wm / Hm) { W = Wm * 1.15; H = W / aspect; } else { H = Hm * 1.15; W = H * aspect; }
   return [[cl - H / 2, cg - W / 2 / kx], [cl + H / 2, cg + W / 2 / kx]];
 }
+// A legend picture, small enough to sit beside the image in one record.
+function keyImage(c) { const sc = Math.min(1, 700 / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc); const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height); return o.toDataURL('image/jpeg', .8); }
 function shrinkCanvas(c) {
   let mx = 1800, q = .75, url;
   for (let k = 0; k < 8; k++) {
@@ -1588,9 +1590,9 @@ function pickPage(doc) {
   });
 }
 // Drag a box around the map; returns the cut-out canvas (or the whole page), or null to cancel.
-function cropCanvas(src, canBack) {
+function cropCanvas(src, canBack, opt = {}) {
   return new Promise(ok => {
-    const o = overlay(`<div class="cropbar"><b>Drag a box around the map</b><button class="btn sm" data-x="zout" aria-label="Zoom out">−</button><button class="btn sm" data-x="zin" aria-label="Zoom in">+</button><span class="small">Zoom in on a small map first, then drag.</span><span style="flex:1"></span>${canBack ? '<button class="btn" data-x="back">← Pages</button>' : ''}<button class="btn" data-x="cancel">Cancel</button><button class="btn" data-x="whole">Use the whole page</button><button class="btn go" data-x="use" disabled>Use this part</button></div>
+    const o = overlay(`<div class="cropbar"><b>${esc(opt.title || 'Drag a box around the map')}</b><button class="btn sm" data-x="zout" aria-label="Zoom out">−</button><button class="btn sm" data-x="zin" aria-label="Zoom in">+</button><span class="small">Zoom in on a small map first, then drag.</span><span style="flex:1"></span>${canBack ? '<button class="btn" data-x="back">← Pages</button>' : ''}${opt.skip ? '<button class="btn" data-x="skip">Skip, no legend</button>' : '<button class="btn" data-x="cancel">Cancel</button><button class="btn" data-x="whole">Use the whole page</button>'}<button class="btn go" data-x="use" disabled>Use this part</button></div>
       <div class="cropwrap"><div class="cropstage"><img alt="Page"><div class="cropsel" hidden></div></div></div>`);
     const img = o.querySelector('img'), sel = o.querySelector('.cropsel'), stage = o.querySelector('.cropstage'), use = o.querySelector('[data-x=use]');
     img.src = src.toDataURL('image/jpeg', .85);
@@ -1603,9 +1605,10 @@ function cropCanvas(src, canBack) {
     let z = 1, base = 0; const zoom = k => { if (!base) base = img.getBoundingClientRect().width; z = Math.max(1, Math.min(6, z * k)); Object.assign(img.style, { maxWidth: 'none', maxHeight: 'none', width: base * z + 'px' }); };
     o.querySelector('[data-x=zin]').onclick = () => zoom(1.5); o.querySelector('[data-x=zout]').onclick = () => zoom(1 / 1.5);
     const done = v => { o.remove(); ok(v); };
-    o.querySelector('[data-x=cancel]').onclick = () => done(null);
+    o.querySelector('[data-x=cancel]')?.addEventListener('click', () => done(null));
+    o.querySelector('[data-x=skip]')?.addEventListener('click', () => done('skip'));
     o.querySelector('[data-x=back]')?.addEventListener('click', () => done('back'));
-    o.querySelector('[data-x=whole]').onclick = () => done(src);
+    o.querySelector('[data-x=whole]')?.addEventListener('click', () => done(src));
     use.onclick = () => { const [x0, y0, x1, y1] = r, w = Math.round((x1 - x0) * src.width), h = Math.round((y1 - y0) * src.height), c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, Math.round(x0 * src.width), Math.round(y0 * src.height), w, h, 0, 0, w, h); done(c); };
     o._r = v => { r = v; draw(); };   // tests
   });
@@ -1616,7 +1619,9 @@ async function pdfPickCrop(file) {
   for (;;) {
     const n = doc.numPages > 1 ? await pickPage(doc) : 1; if (!n) return null;
     busy = 'Reading map…'; const page = await renderPage(doc, n, 3200);
-    const c = await cropCanvas(page, doc.numPages > 1); if (c === 'back') continue; return c ? { c, page: n, pages: doc.numPages } : null;
+    const c = await cropCanvas(page, doc.numPages > 1); if (c === 'back') continue; if (!c) return null;
+    const k = await cropCanvas(page, false, { title: 'Now drag a box around the legend (key)', skip: true });
+    return { c, key: k && k !== 'skip' ? k : null, page: n, pages: doc.numPages };
   }
 }
 async function addLayerFiles(files, f) {
@@ -1627,11 +1632,11 @@ async function addLayerFiles(files, f) {
     if (['pdf', 'png', 'jpg', 'jpeg', 'webp', 'heic', 'heif', 'gif'].includes(e)) {
       let cut;
       if (e === 'pdf') cut = await pdfPickCrop(one);
-      else { const bm = await createImageBitmap(one), c0 = document.createElement('canvas'); c0.width = bm.width; c0.height = bm.height; c0.getContext('2d').drawImage(bm, 0, 0); const c = await cropCanvas(c0, false); cut = c ? { c } : null; }
+      else { const bm = await createImageBitmap(one), c0 = document.createElement('canvas'); c0.width = bm.width; c0.height = bm.height; c0.getContext('2d').drawImage(bm, 0, 0); const c = await cropCanvas(c0, false); if (c) { const k = await cropCanvas(c0, false, { title: 'Now drag a box around the legend (key)', skip: true }); cut = { c, key: k && k !== 'skip' ? k : null }; } else cut = null; }
       if (!cut) { busy = ''; render(); return; }
       const im = { ...shrinkCanvas(cut.c) }, b = fieldBounds(f, im.w / im.h);
       if (cut.page) l.name = cut.pages > 1 ? `${l.name} (page ${cut.page})` : l.name;
-      l = { ...l, type: 'image', img: im.img, b, op: .7 };
+      l = { ...l, type: 'image', img: im.img, b, op: .7, ...(cut.key ? { keyImg: keyImage(cut.key) } : {}) };
       await put('layers', l); layerOn.add(l.id); aligning = { id: l.id, b }; busy = ''; render();
       toast('Drag the corners to line it up with the field, then tap Save position'); return;
     }
@@ -1641,7 +1646,19 @@ async function addLayerFiles(files, f) {
   } catch (err) { busy = ''; render(); toast(err.message || String(err)); }
 }
 // Draws the switched-on layers on a field map; returns legends.
+// The key on the map itself: each switched-on layer's colors, or the legend cut from its PDF.
+function mapKey(el, f) {
+  const on = fieldLayers(f.id).filter(l => layerOn.has(l.id) && (l.type === 'image' ? l.keyImg : true)); el.querySelector('.mapkey')?.remove(); if (!on.length) return;
+  const parts = on.map(l => { if (l.type === 'image') return `<div class="mk"><b>${esc(l.name)}</b><img src="${l.keyImg}" alt="Legend for ${esc(l.name)}"></div>`;
+    const st = layerStyle(l, featsOf(l)); if (!st.leg.length) return ''; return `<div class="mk"><b>${esc(l.name)}${l.attr ? ` · ${esc(l.attr)}` : ''}</b>${st.leg.slice(0, 14).map(([c, t]) => `<div class="mkrow"><i style="background:${c}"></i>${esc(t)}</div>`).join('')}${st.leg.length > 14 ? `<div class="small">+${st.leg.length - 14} more</div>` : ''}</div>`; }).filter(Boolean);
+  if (!parts.length) return;
+  const d = document.createElement('div'); d.className = 'mapkey'; d.innerHTML = `<button type="button" class="mkhead" aria-expanded="true">Key ▾</button><div class="mkbody">${parts.join('')}</div>`;
+  d.querySelector('.mkhead').onclick = ev => { ev.stopPropagation(); const b = d.querySelector('.mkbody'); b.hidden = !b.hidden; ev.target.textContent = b.hidden ? 'Key ▸' : 'Key ▾'; };
+  ['pointerdown', 'wheel', 'dblclick', 'touchstart'].forEach(t => d.addEventListener(t, ev => ev.stopPropagation(), { passive: true }));
+  el.appendChild(d);
+}
 function drawLayers(m, f) {
+  const el = document.getElementById('fmap'); if (el) mapKey(el, f);
   fieldLayers(f.id).filter(l => layerOn.has(l.id) || aligning?.id === l.id).forEach(l => {
     if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : l.b, { opacity: aligning?.id === l.id ? aligning.op ?? l.op ?? .7 : l.op ?? .7, interactive: false }).addTo(m); if (aligning?.id === l.id) alignHandles(m, ov); return; }
     const fs = featsOf(l), st = layerStyle(l, fs), tip = x => esc([l.attr ? `${l.attr}: ${x.p?.[l.attr] ?? '—'}` : '', ...Object.entries(x.p || {}).filter(([k]) => k !== l.attr).slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' · '));
@@ -1683,6 +1700,7 @@ function layerForm() {
     <div><label for="l_year">Season</label><input id="l_year" inputmode="numeric" value="${esc(l.year || '')}"></div>
     ${l.type === 'vector' ? `<div><label for="l_attr">Color by</label><select id="l_attr"><option value="">One color</option>${keys.map(k => `<option ${k === l.attr ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>`
       : `<div><label for="l_op">Fade (0.2 to 1)</label><input id="l_op" type="number" min="0.2" max="1" step="0.05" value="${esc(l.op ?? .7)}"></div>`}</div>
+    ${l.keyImg ? `<div style="margin-top:10px"><label>Legend (key)</label><img src="${l.keyImg}" alt="Legend" style="max-width:260px;border:1px solid var(--line);border-radius:6px;display:block"><label style="display:flex;gap:8px;align-items:center;margin-top:6px;color:inherit;font-weight:500"><input type="checkbox" id="l_nokey"> Remove this legend</label></div>` : ''}
     <div class="row" style="margin-top:14px"><button class="btn go" type="submit">Save</button>${l.type === 'image' ? `<button class="btn" type="button" data-act="alStart" data-id="${esc(l.id)}">Line up on the map</button>` : ''}<button class="btn" type="button" data-act="field" data-id="${esc(l.fieldId)}">Cancel</button>
     <button class="btn warn" type="button" data-act="delLayer" data-id="${esc(l.id)}" style="margin-left:auto">${armed === 'L' + l.id ? 'Tap again to delete' : 'Delete map'}</button></div></form>`;
 }
@@ -1690,6 +1708,7 @@ function saveLayer() {
   const l = layers.get(view.id), g = k => document.getElementById('l_' + k)?.value.trim() ?? '';
   const o = { ...l, name: g('name') || l.name, kind: g('kind'), year: g('year') };
   if (l.type === 'vector') o.attr = g('attr'); else o.op = Math.min(1, Math.max(.2, num(g('op')) ?? .7));
+  if (document.getElementById('l_nokey')?.checked) delete o.keyImg;
   put('layers', o); layerOn.add(o.id); toast('Map saved'); go({ name: 'field', id: l.fieldId });
 }
 
