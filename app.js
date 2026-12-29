@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29n'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29o'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1495,6 +1495,8 @@ const LKINDS = { planting: 'Planting / as-planted', population: 'Population', va
 const guessKind = n => /popul|\bpop\b/i.test(n) ? 'population' : /variet|hybrid/i.test(n) ? 'variety' : /plant|seed/i.test(n) ? 'planting' : /fert|nitrogen|potash|phos|\brx\b|presc|urea|lime/i.test(n) ? 'fert' : /zone|\bmz\b/i.test(n) ? 'zone' : /yield|harvest/i.test(n) ? 'yield' : /soil|sample|grid/i.test(n) ? 'soil' : 'other';
 const fieldLayers = fid => [...layers.values()].filter(l => l.fieldId === fid).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (a.name || '').localeCompare(b.name || ''));
 const layerOn = new Set();   // layers switched on, this session
+const layerOp = new Map(), layerRefs = new Map();   // see-through setting per layer (this session), and what's drawn for each
+const opOf = l => layerOp.get(l.id) ?? l.op ?? (l.type === 'image' ? .7 : .6);
 let aligning = null;          // { id, b } while lining up a picture over the field
 const LAYER_MAX = 880000;     // stays under the database's 1 MB per record
 const featsOf = l => { try { return JSON.parse(l.feats || '[]'); } catch { return []; } };
@@ -1660,11 +1662,12 @@ function mapKey(el, f) {
 function drawLayers(m, f) {
   const el = document.getElementById('fmap'); if (el) mapKey(el, f);
   fieldLayers(f.id).filter(l => layerOn.has(l.id) || aligning?.id === l.id).forEach(l => {
-    if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : l.b, { opacity: aligning?.id === l.id ? aligning.op ?? l.op ?? .7 : l.op ?? .7, interactive: false }).addTo(m); if (aligning?.id === l.id) alignHandles(m, ov); return; }
+    if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : l.b, { opacity: aligning?.id === l.id ? aligning.op ?? opOf(l) : opOf(l), interactive: false }).addTo(m); layerRefs.set(l.id, [ov]); if (aligning?.id === l.id) alignHandles(m, ov); return; }
     const fs = featsOf(l), st = layerStyle(l, fs), tip = x => esc([l.attr ? `${l.attr}: ${x.p?.[l.attr] ?? '—'}` : '', ...Object.entries(x.p || {}).filter(([k]) => k !== l.attr).slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' · '));
+    const refs = [], op = opOf(l); layerRefs.set(l.id, refs);
     fs.forEach(x => { const c = st.col(x);
-      const sh = x.polys ? L.polygon(M.toLL(x.polys), { color: c, weight: 1, fillColor: c, fillOpacity: .6 }) : x.line ? L.polyline(x.line.map(([a, b]) => [b, a]), { color: c, weight: 4 }) : L.circleMarker([x.pt[1], x.pt[0]], { radius: 4, color: c, weight: 0, fillColor: c, fillOpacity: .9 });
-      sh.bindTooltip(tip(x)).addTo(m); });
+      const sh = x.polys ? L.polygon(M.toLL(x.polys), { color: c, weight: 1, opacity: op, fillColor: c, fillOpacity: op }) : x.line ? L.polyline(x.line.map(([a, b]) => [b, a]), { color: c, weight: 4, opacity: op }) : L.circleMarker([x.pt[1], x.pt[0]], { radius: 4, color: c, weight: 0, fillColor: c, fillOpacity: op });
+      sh.bindTooltip(tip(x)).addTo(m); refs.push(sh); });
   });
 }
 function alignHandles(m, ov) {
@@ -1688,6 +1691,7 @@ function layersSec(f) {
   ${l.length ? `<div class="list" style="margin-top:6px">${l.map(x => { const on = layerOn.has(x.id), st = on && x.type === 'vector' ? layerStyle(x, featsOf(x)) : null;
     return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between"><label style="display:flex;gap:8px;align-items:center;margin:0;color:inherit;font-weight:600"><input type="checkbox" class="l-on" data-id="${esc(x.id)}" ${on ? 'checked' : ''} style="width:20px;height:20px"> ${esc(x.name)}</label>
       <span class="small muted">${esc([LKINDS[x.kind] || 'Map', x.year, x.type === 'image' ? 'picture' : `${x.n || ''} shapes`].filter(Boolean).join(' · '))}</span>${boss ? `<button class="btn sm" data-act="editLayer" data-id="${esc(x.id)}">Edit</button>` : ''}</div>
+      ${on ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0 0;color:inherit;font-weight:500">See-through <input type="range" class="l-op" data-id="${esc(x.id)}" min="0.1" max="1" step="0.05" value="${opOf(x)}" style="flex:1;max-width:260px" aria-label="${esc(x.name)} transparency"> Solid</label>` : ''}
       ${st?.leg.length ? `<div class="dlegend" style="font-size:13px">${x.attr ? `<b>${esc(x.attr)}</b>` : ''}${st.leg.slice(0, 16).map(([c, t]) => `<span><i style="background:${c};height:12px;width:16px"></i>${esc(t)}</span>`).join('')}${st.leg.length > 16 ? `<span class="muted">+${st.leg.length - 16} more</span>` : ''}</div>` : ''}</div>`; }).join('')}</div>`
     : `<p class="small muted" style="margin:4px 0 0">Add planting, variety, fertilizer, zone or yield maps. Shapefiles (.zip, or .shp with .dbf and .prj), KML/KMZ and GeoJSON become colored layers. PDFs and pictures are laid over the field for you to line up.</p>`}</div>`;
 }
@@ -3300,6 +3304,7 @@ document.addEventListener('submit', e => {
   }
 });
 app.addEventListener('input', e => {
+  if (e.target.classList.contains('l-op')) { const id = e.target.dataset.id, v = +e.target.value; layerOp.set(id, v); (layerRefs.get(id) || []).forEach(r => r.setOpacity ? r.setOpacity(v) : r.setStyle?.({ opacity: v, fillOpacity: v })); return; }
   if (e.target.closest?.('#standSec')) { const o = document.getElementById('standOut'); if (o) o.innerHTML = standOut(readStand()); }
   // Rate by active ingredient: typing lb a.i./ac fills the product rate, and the other way round.
   const t = e.target, cl = t.classList;
@@ -3355,6 +3360,7 @@ app.addEventListener('change', async e => {
   if (id === 'm_grower') { filter.grower = e.target.value; mapState.panel = null; drawPanel(); drawFieldLayer(); acts.mFit(); }
   if (id === 'm_color') { const was = colorBy(); localStorage.setItem('fs:colorby', e.target.value); if (was === 'drift' || e.target.value === 'drift') render(); else drawFieldLayer(); }
   if (id === 'm_drift') { try { localStorage.setItem('fs:driftby', e.target.value); } catch {} drawFieldLayer(); }
+  if (e.target.classList.contains('l-op')) { const l = layers.get(e.target.dataset.id); if (l && isBoss()) put('layers', { ...l, op: +e.target.value }); return; }
   if (e.target.classList.contains('l-on')) { e.target.checked ? layerOn.add(e.target.dataset.id) : layerOn.delete(e.target.dataset.id); render(); }
   if (id === 'al_op' && aligning) { aligning.op = +e.target.value; render(); }
   if (id === 'm_layer') { M.setPref('layer', e.target.value); maps.forEach(m => M.setLayer(m, e.target.value)); }
