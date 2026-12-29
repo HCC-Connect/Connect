@@ -1,9 +1,11 @@
 import CFG from './config.js';
 import { createStore } from './store.js';
 import * as M from './mapview.js';
+const DEMO = new URLSearchParams(location.search).has('demo');
+if (DEMO) { window.HCC_DEMO = true; M.setDemo(true); document.documentElement.classList.add('demo'); }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29e'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29f'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +17,8 @@ const fmt = s => s ? new Date(s + 'T00:00').toLocaleDateString(undefined, { mont
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const range = (p, a, b, st = 1) => Array.from({ length: Math.floor((b - a) / st) + 1 }, (_, i) => p + (a + i * st));
 const gmap = (lat, lng) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent((+lat).toFixed(6) + ',' + (+lng).toFixed(6))}`;
-const gdir = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent((+lat).toFixed(6) + ',' + (+lng).toFixed(6))}`;
+const gdir = (lat, lng) => DEMO ? '#' : gdirReal(lat, lng);
+const gdirReal = (lat, lng) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent((+lat).toFixed(6) + ',' + (+lng).toFixed(6))}`;
 
 /* ---------- crop data (SE ND, WC MN, NE SD) ---------- */
 const WEEDS = ['Waterhemp', 'Kochia', 'Common ragweed', 'Giant ragweed', 'Wild oat', 'Wild buckwheat', 'Green foxtail', 'Yellow foxtail', 'Common lambsquarters', 'Redroot pigweed', 'Canada thistle', 'Biennial wormwood', 'Marestail (horseweed)', 'Common cocklebur', 'Volunteer corn', 'Volunteer canola', 'Velvetleaf', 'Palmer amaranth'];
@@ -129,7 +132,7 @@ const legalShort = f => { const x = legalLines(f); return x.custom || x.trs; };
 const legalFull = f => { const x = legalLines(f); return x.custom || [x.trs, x.dash, x.civil].filter(Boolean).join(' · '); };
 const legalBusy = new Set();
 async function ensureLegal(f) {
-  if (!f || !isBoss() || !navigator.onLine || legalBusy.has(f.id)) return;
+  if (DEMO || !f || !isBoss() || !navigator.onLine || legalBusy.has(f.id)) return;
   const c = locOf(f); if (!c) return;
   const ll = `${c.lat.toFixed(4)},${c.lng.toFixed(4)}`;
   if (f.legal && f.legal.ll === ll) return;
@@ -172,7 +175,7 @@ function draw() {
   const gate = gateView();
   const V = gate ? () => gate : ((staff() ? { reports: reportsView, map: mapView, home, field, fieldForm, visitForm, report, follow, bulk, settings, growers: growersView, grower: growerView, growerForm, journal: journalView, noteForm, products: productsView, productForm, varietyForm, farmForm, layerForm, planForm, retailers: retailersView, retailerForm, mixForm, rec: recView, recForm, totals: totalsView, histForm, cropPlan: cropPlanView, cnote: cnoteView, cnoteForm, billing: billingView, actForm } : { reports: reportsView, map: mapView, home, field, report, rec: recView, cnote: cnoteView, settings })[view.name] || home);
   app.className = !gate && view.name === 'map' ? 'full' : '';
-  app.innerHTML = V();
+  app.innerHTML = demoBar() + V();
   if (!isBoss()) app.querySelectorAll('[data-act]').forEach(b => { if (BOSS_ONLY.has(b.dataset.act)) b.hidden = true; });
   after();
   hydratePhotos();
@@ -385,7 +388,7 @@ function home() {
   const all = everything.filter(f => filter.past || isCurrent(f));
   if (!everything.length && !staff()) return `<div class="empty"><h2>Welcome to HCC Connect</h2><p class="muted">Your fields will appear here once Hoversten Crop Consulting has set them up for you.</p></div>`;
   if (!everything.length && !isBoss()) return `<div class="empty"><h2>No fields yet</h2><p class="muted">Fields show up here once Hoversten Crop Consulting adds them.</p></div>`;
-  if (!everything.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="sample">Try sample data</button></div></div>`;
+  if (!everything.length) return `<div class="empty"><h2>Start with your fields</h2><p class="muted">Draw boundaries on the aerial map, drive them with the iPad's GPS, or bring in a grower's boundaries from a shapefile or KML.</p><div class="row" style="justify-content:center"><button class="btn go" data-act="mNewField">Draw a field on the map</button><button class="btn" data-act="bulk">Import boundaries</button><button class="btn" data-act="openDemo">See the demo</button></div></div>`;
   const t = today(), wk = addDays(t, -7), vs = [...visits.values()];
   const need = all.filter(f => statusOf(f.id) === 'treat').length, due = vs.filter(v => v.followUp && !v.followDone && v.followUp <= t).length;
   const stale = all.filter(f => { const l = lastVisit(f.id); return !l || l.date < addDays(t, -10); }).length;
@@ -1394,6 +1397,7 @@ function scoutField(d) {
 
 /* ---------- Weather from the National Weather Service ---------- */
 async function nwsWeather(lat, lng) {
+  if (DEMO) return '79°F, Sunny, wind S 8 mph, 52% humidity (example weather, demo)';
   const j = u => fetch(u, { headers: { Accept: 'application/geo+json' } }).then(r => { if (!r.ok) throw new Error('Weather service ' + r.status); return r.json(); });
   const pt = await j(`https://api.weather.gov/points/${(+lat).toFixed(4)},${(+lng).toFixed(4)}`);
   const st = await j(pt.properties.observationStations), sid = st.features?.[0]?.properties?.stationIdentifier; if (!sid) throw new Error('No weather station nearby');
@@ -1742,6 +1746,99 @@ function noteFollowSec() {
   const l = openFu(), t = today(); if (!l.length) return '';
   return `<h2 style="font-size:24px;margin:22px 0 8px">From your notes <span class="small muted" style="font-weight:500">${l.length} open</span></h2><div class="list">${l.map(({ n, u }) => `<div class="item" style="cursor:default"><div><h3 style="font-size:18px">${esc(u.text)}</h3><div class="small muted"><a href="#" data-act="editNote" data-id="${esc(n.id)}">${esc(NOTE_KINDS[n.kind] || 'Note')} · ${esc(noteContext(n))}</a> · ${fmt(n.date)}</div></div>
     <div class="row">${u.due ? `<span class="pill ${u.due < t ? 'p-treat' : u.due === t ? 'p-monitor' : 'p-new'}">${u.due < t ? 'Overdue · ' : u.due === t ? 'Today · ' : ''}${fmt(u.due)}</span>` : ''}<button class="btn sm" data-act="fuDone" data-id="${esc(n.id + '|' + u.id)}">Done</button></div></div>`).join('')}</div>`;
+}
+/* ---------- Demo mode (?demo): a made-up operation on this device only, never synced ---------- */
+const DEMO_G = 'demo-g';
+const demoView = () => { try { return localStorage.getItem('fs:demoview') || 'grower'; } catch { return 'grower'; } };
+const demoYear = () => String(+THIS_YEAR - (new Date().getMonth() >= 6 ? 0 : 1));
+function demoBar() {
+  if (!DEMO) return '';
+  return `<div class="demobar no-print"><b>DEMO · example data only, not a real farm</b><span class="row" style="gap:6px">View as:<button class="btn sm ${demoView() === 'grower' ? 'on' : ''}" data-act="demoView" data-id="grower">Grower (HCC Connect)</button><button class="btn sm ${demoView() === 'owner' ? 'on' : ''}" data-act="demoView" data-id="owner">Consultant (HoverView)</button><button class="btn sm" data-act="demoReset">Reset demo</button><button class="btn sm" data-act="demoExit">Exit demo</button></span></div>`;
+}
+function demoPic(kind) {
+  const c = document.createElement('canvas'); c.width = 640; c.height = 480; const x = c.getContext('2d');
+  x.fillStyle = '#5b4a35'; x.fillRect(0, 0, 640, 480); for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(${90 + Math.random() * 40},${70 + Math.random() * 30},45,.6)`; x.fillRect(Math.random() * 640, Math.random() * 480, 6, 6); }
+  x.save(); x.translate(320, 240); x.rotate(-.35); x.fillStyle = kind === 'beet' ? '#3f8a35' : '#5e9e3a'; x.beginPath(); x.ellipse(0, 0, 230, 140, 0, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#2f6b28'; x.lineWidth = 5; x.beginPath(); x.moveTo(-220, 0); x.lineTo(220, 0); x.stroke();
+  if (kind === 'beet') for (let i = 0; i < 40; i++) { const a = Math.random() * 6.28, r = Math.random(), px = Math.cos(a) * 200 * r, py = Math.sin(a) * 120 * r; x.fillStyle = '#c9b58a'; x.beginPath(); x.arc(px, py, 7, 0, 6.28); x.fill(); x.strokeStyle = '#6b2f1f'; x.lineWidth = 3; x.stroke(); }
+  else for (let i = 0; i < 70; i++) { const a = Math.random() * 6.28, r = Math.random() * .8, px = Math.cos(a) * 200 * r, py = Math.sin(a) * 120 * r; x.fillStyle = '#e9e3a0'; x.beginPath(); x.ellipse(px, py, 5, 3.5, a, 0, 6.28); x.fill(); }
+  x.restore(); x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(0, 440, 640, 40); x.fillStyle = '#fff'; x.font = 'bold 20px sans-serif'; x.fillText('EXAMPLE PHOTO · DEMO', 16, 467);
+  return c.toDataURL('image/jpeg', .7);
+}
+async function seedDemo() {
+  const Y = demoYear(), P = String(+Y - 1), d = (m, day) => `${Y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`, w = [];
+  const put2 = (c, o) => w.push(store.put(c, o));
+  const box = (a, b, wd, h) => [[[[a, b], [a, b + h], [a + wd, b + h], [a + wd, b], [a, b]]]];
+  const L0 = -96.95, B0 = 46.20, Q = [.01045, .00724];
+  const legal = n => ({ custom: `Example legal description ${n} (demo only)` });
+  // Retailer, varieties, products, mixes
+  put2('retailers', { id: 'demo-r1', name: 'Example Co-op (demo)', phone: '555-0150', sells: ['Seed', 'Chemical', 'Fertilizer', 'Custom application'], locations: [{ id: 'l1', address: { street: '1 Main Street', city: 'Anytown', state: 'ND', zip: '00000' }, town: 'Anytown' }], mainLoc: 'l1', reps: [{ name: 'Pat Example', handles: 'chemical' }, { name: 'Sam Sample', handles: 'seed' }] });
+  const V = { b: ['demo-v1', 'EB-22 (example beet)', 'sugarbeet', ['Roundup Ready']], c: ['demo-v2', 'EC-95 (example hybrid)', 'corn', ['Roundup Ready', 'LibertyLink']], s: ['demo-v3', 'ES-09E (example soybean)', 'soybean', ['Enlist E3']], sc: ['demo-v4', 'ES-07 (example soybean)', 'soybean', ['Conventional']], wt: ['demo-v5', 'EW-1 (example wheat)', 'wheat', ['Conventional']] };
+  Object.values(V).forEach(([id, name, crop, traits]) => put2('varieties', { id, name, company: 'Example Seed Co.', crop, traits, maturity: crop === 'corn' ? '95-day' : crop === 'soybean' ? '0.9 RM' : '', features: 'Demo variety — not a real product' }));
+  const PR = [
+    { id: 'demo-p1', name: 'Example Glyphosate (demo)', type: 'Herbicide', form: 'SL', group: '9', unit: 'fl oz', rei: '4', uses: [{ id: 'u1', crop: 'soybean', use: 'Roundup Ready', rate: '32', rateMax: '44', maxSeason: '88', retreat: '10', apTypes: ['Postemerge'], phi: '14 days' }, { id: 'u2', crop: '', rate: '32', rateMax: '44' }], tolAI: ['gly'], drift: { corn: 'yes', wheat: 'yes', soybean: 'yes', sugarbeet: 'yes', garden: 'yes' }, ratings: { Waterhemp: '5', Kochia: '6', 'Common lambsquarters': '9', 'Green foxtail': '9' } },
+    { id: 'demo-p2', name: 'Example 2,4-D choline (demo)', type: 'Herbicide', form: 'SL', group: '4', unit: 'fl oz', rei: '48', uses: [{ id: 'u1', crop: 'soybean', use: 'Enlist E3', rate: '32', maxSeason: '96', retreat: '12', apTypes: ['Postemerge'], phi: '30 days' }], tolAI: ['24d'], drift: { soybean: 'yes', sugarbeet: 'yes', drybean: 'yes', sunflower: 'yes', canola: 'yes', garden: 'yes', trees: 'yes', corn: 'no', wheat: 'maybe' }, ratings: { Waterhemp: '8', Kochia: '7', 'Common ragweed': '9', 'Common lambsquarters': '8' } },
+    { id: 'demo-p3', name: 'Example Residual (demo)', type: 'Herbicide', form: 'EC', group: '15', unit: 'pt', rei: '12', residual: true, uses: [{ id: 'u1', crop: 'soybean', rate: '1.33', apTypes: ['Preemerge', 'Postemerge'] }, { id: 'u2', crop: 'sugarbeet', rate: '1', apTypes: ['Postemerge'] }], ratings: { Waterhemp: '9', 'Green foxtail': '9', Kochia: '4' } },
+    { id: 'demo-p4', name: 'Example Fungicide (demo)', type: 'Fungicide', form: 'SC', group: '3 + 11', unit: 'fl oz', rei: '12', uses: [{ id: 'u1', crop: 'sugarbeet', rate: '14', maxSeason: '56', retreat: '14', phi: '14 days' }, { id: 'u2', crop: '', rate: '10' }] },
+    { id: 'demo-p5', name: 'Example Insecticide (demo)', type: 'Insecticide', form: 'EC', group: '3A', unit: 'fl oz', rei: '24', uses: [{ id: 'u1', crop: 'soybean', rate: '3.2', phi: '30 days' }, { id: 'u2', crop: '', rate: '3.2' }] },
+    { id: 'demo-p6', name: 'Example AMS (demo)', type: 'Adjuvant', adjKind: 'AMS / water conditioner', unit: 'lb', uses: [{ id: 'c-', crop: '', rate: '8.5' }] },
+    { id: 'demo-p7', name: 'Example NIS (demo)', type: 'Adjuvant', adjKind: 'Nonionic surfactant (NIS)', unit: '% v/v', uses: [{ id: 'c-', crop: '', rate: '0.25' }] }];
+  PR.forEach(p => put2('products', p));
+  const it = (id, rate, extra = {}) => { const p = PR.find(x => x.id === id); return { productId: id, name: p.name, type: p.type, form: p.form || '', group: p.group || '', rate, unit: p.unit, rei: p.rei || '', ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolAI ? { tolAI: p.tolAI } : {}), ...(p.drift ? { drift: p.drift } : {}), ...extra }; };
+  const mixF = { mixId: 'demo-m1', name: 'Beet fungicide (example)', carrier: '15', crop: 'sugarbeet', items: [it('demo-p4', '14', { phi: '14 days' }), it('demo-p7', '0.25')] };
+  const mixS = { mixId: 'demo-m2', name: 'Soybean POST (example)', carrier: '15', crop: 'soybean', items: [it('demo-p6', '8.5'), it('demo-p3', '1.33'), it('demo-p2', '32', { use: 'Soybean · Enlist E3', phi: '30 days' }), it('demo-p7', '0.25')] };
+  put2('mixes', { id: 'demo-m1', name: mixF.name, crops: ['sugarbeet'], carrier: '15', items: mixF.items.map(i => ({ productId: i.productId, rate: i.rate })) });
+  put2('mixes', { id: 'demo-m2', name: mixS.name, crops: ['soybean'], carrier: '15', items: mixS.items.map(i => ({ productId: i.productId, rate: i.rate })) });
+  // Grower
+  put2('growers', { id: DEMO_G, name: 'Example Farm (Joe Farmer)', phone: '555-0100', email: 'joe@example.com', address: { street: '123 Example Road', city: 'Anytown', state: 'ND', zip: '00000' }, farms: ['Home Place', 'River Farm'], notes: 'DEMO grower — not a real operation.',
+    farmInfo: { '*': { rows: { sugarbeet: '22', corn: '30', soybean: '30', wheat: '7.5' }, seed: { corn: '32,000 seeds/ac', soybean: '150,000 seeds/ac', sugarbeet: '62,000 seeds/ac' }, tillage: 'Minimum till', drainage: 'Most fields pattern tiled', applicator: 'Grower sprays; co-op flies fungicide', access: 'Example: gate code 0000',
+      equip: [{ id: 'e1', type: 'Tractor', make: 'Example Tractor Co.', model: 'T-400', size: '400 hp' }, { id: 'e2', type: 'Planter', make: 'Example Implement', model: 'P-24', size: '24 row, 30 in' }, { id: 'e3', type: 'Self-propelled sprayer', make: 'Example Sprayer', model: 'S-1200', size: '120 ft, 1,200 gal' }],
+      buys: [{ id: 'b1', retailerId: 'demo-r1', locId: 'l1', what: ['Chemical', 'Fertilizer'], rep: 'Pat Example' }] } } });
+  // Fields
+  const FL = [
+    ['demo-f1', 'Example 1 · Home NE', 'Home Place', 'sugarbeet', 'wheat', V.b, [L0, B0, Q[0], Q[1]], -60],
+    ['demo-f2', 'Example 2 · Home SE', 'Home Place', 'corn', 'soybean', V.c, [L0, B0 - Q[1] - .0005, Q[0], Q[1]], -55],
+    ['demo-f3', 'Example 3 · Home W 80', 'Home Place', 'soybean', 'corn', V.s, [L0 - Q[0] / 2 - .0005, B0, Q[0] / 2, Q[1]], -45],
+    ['demo-f4', 'Example 4 · River N', 'River Farm', 'wheat', 'sugarbeet', V.wt, [L0 + .03, B0 + .01, Q[0], Q[1]], -75],
+    ['demo-f5', 'Example 5 · River S', 'River Farm', 'soybean', 'wheat', V.sc, [L0 + .03, B0 + .01 - Q[1] - .0005, Q[0], Q[1]], -45],
+    ['demo-f6', 'Example 6 · Tiled 160', 'River Farm', 'corn', 'soybean', V.c, [L0 + .03 + Q[0] + .0005, B0 + .01, Q[0], Q[1]], -55]];
+  const planted = { sugarbeet: d(4, 28), corn: d(5, 5), soybean: d(5, 18), wheat: d(4, 20) };
+  FL.forEach(([id, name, farm, crop, prev, v, b], n) => { const g = box(...b), c = Geo.centroid(g);
+    put2('fields', { id, created: d(1, 15), name, grower: 'Example Farm (Joe Farmer)', growerId: DEMO_G, farm, acres: Geo.acres(g).toFixed(1), geom: JSON.stringify(g), lat: c[1].toFixed(6), lng: c[0].toFixed(6), legal: legal(n + 1), notes: 'Demo field — made-up data.',
+      years: { [Y]: { crop, variety: v[1], varieties: [v[0]], traits: v[3], planted: planted[crop] }, [P]: { crop: prev } }, bdrv: { last: `${+Y - 2}-04-20`, every: 4 },
+      ...(id === 'demo-f6' ? { details: { tile: 'Pattern tiled', tileSpacing: '50', tileDepth: '3.5', tileYear: String(+Y - 4), tileOutlet: 'Lift station at the SW corner (example)', hazards: 'Power line along the east edge (example)' } } : {}) }); });
+  const fc = id => { const f = FL.find(x => x[0] === id); return [f[6][0] + f[6][2] / 2, f[6][1] + f[6][3] / 2]; };
+  const nbAt = (id, dir, crop) => { const [x, y] = fc(id), f = FL.find(z => z[0] === id), dx = f[6][2] * .75, dy = f[6][3] * .75, o = { N: [0, dy], S: [0, -dy], E: [dx, 0], W: [-dx, 0] }[dir]; return { id: uid(), dir, crop, lat: +(y + o[1]).toFixed(6), lng: +(x + o[0]).toFixed(6) }; };
+  // Photos
+  const ph1 = 'demo-ph1', ph2 = 'demo-ph2'; await store.putPhoto({ id: ph1, data: demoPic('beet'), visitId: 'demo-v1b' }); await store.putPhoto({ id: ph2, data: demoPic('aphid'), visitId: 'demo-v3b' });
+  const st = (method, rowIn, counts, len) => ({ method, rowIn, len: len || '', area: '', counts: counts.map(([zone, n]) => ({ zone, n: String(n) })) });
+  const vis = (id, fieldId, date, stage, obs, extra = {}) => put2('visits', { id, fieldId, growerId: DEMO_G, date, stage, scout: 'Example Scout', obs, pins: [], photos: [], action: 'none', shared: true, review: 'approved', sharedAt: date + 'T18:00:00Z', approvedAt: date + 'T17:00:00Z', ...extra });
+  vis('demo-v1a', 'demo-f1', d(6, 12), '6-leaf', [{ cat: 'Weed', issue: 'Kochia', sev: 'Low', meas: 'Scattered escapes', thr: false, note: 'North end' }], { cond: '74°F, Sunny, wind S 9 mph (example weather)', action: 'monitor', stands: st('beet', '22', [['Zone 1', 205], ['Zone 1', 198], ['Zone 2', 182], ['Zone 2', 176]]), stand: '47200', rec: 'Stand is good. Keep an eye on kochia escapes on the north end.' });
+  vis('demo-v1b', 'demo-f1', d(7, 22), 'Row closure', [{ cat: 'Disease', issue: 'Cercospora leaf spot', sev: 'Moderate', meas: '1–3 spots per leaf on older leaves', thr: true, note: 'East half worse' }], { cond: '82°F, Humid, wind SE 6 mph (example weather)', action: 'treat', photos: [ph1], nb: [nbAt('demo-f1', 'N', 'Corn (example)'), nbAt('demo-f1', 'E', 'Soybeans (example)')],
+    rec: 'Start the fungicide program now; conditions favor Cercospora.', mix: mixF, applied: { status: 'applied', date: d(7, 25) }, followUp: d(8, 5) });
+  vis('demo-v2a', 'demo-f2', d(6, 18), 'V6', [{ cat: 'Weed', issue: 'Waterhemp', sev: 'Low', meas: 'A few in the wheel tracks', thr: false }], { cond: '78°F, Partly cloudy, wind SW 12 mph (example weather)', action: 'monitor', stands: st('row', '30', [['Zone 1', 32], ['Zone 1', 31], ['Zone 2', 29], ['Zone 2', 30]]), stand: '30600' });
+  vis('demo-v2b', 'demo-f2', d(7, 29), 'R2', [{ cat: 'Insect', issue: 'Western bean cutworm', sev: 'Low', meas: 'Egg masses on 2% of plants', thr: false }], { cond: '84°F, Sunny, wind S 10 mph (example weather)', action: 'monitor', rec: 'Below threshold; recheck in a week.' });
+  vis('demo-v3a', 'demo-f3', d(6, 25), 'V3', [{ cat: 'Weed', issue: 'Waterhemp', sev: 'Moderate', meas: '2–4 in. tall, emerging flush', thr: true, note: 'Likely glyphosate resistant' }, { cat: 'Other', issue: 'Iron deficiency chlorosis', sev: 'Low', meas: 'Yellow patches on high-pH knolls', thr: false }], { cond: '76°F, Sunny, wind W 8 mph (example weather)', action: 'treat', nb: [nbAt('demo-f3', 'W', 'Sugarbeets (example)'), nbAt('demo-f3', 'N', 'Corn (example)')], stands: st('row', '30', [['', 11], ['', 12], ['', 10]], '17.4'), stand: '132700' });
+  vis('demo-v3b', 'demo-f3', d(8, 4), 'R3', [{ cat: 'Insect', issue: 'Soybean aphid', sev: 'Moderate', meas: '180 aphids per plant, increasing', thr: false }], { cond: '81°F, Partly cloudy, wind NW 7 mph (example weather)', action: 'monitor', photos: [ph2], followUp: d(8, 11), rec: 'Approaching threshold (250/plant, increasing). Recheck in 4–5 days.' });
+  vis('demo-v4a', 'demo-f4', d(6, 10), 'Flag leaf', [{ cat: 'Disease', issue: 'Tan spot', sev: 'Low', meas: 'Lower leaves only', thr: false }, { cat: 'Insect', issue: 'Wheat midge', sev: 'None', meas: 'No midge on trap', thr: false }], { cond: '70°F, Cloudy, wind N 11 mph (example weather)', stands: st('sqft', '', [['', 28], ['', 31], ['', 26]]), stand: '1234200' });
+  vis('demo-v5a', 'demo-f5', d(7, 2), 'R1', [{ cat: 'Weed', issue: 'Common lambsquarters', sev: 'Low', meas: 'Patchy', thr: false }], { cond: '79°F, Sunny, wind S 6 mph (example weather)', action: 'none' });
+  vis('demo-v6a', 'demo-f6', d(7, 15), 'VT', [{ cat: 'Disease', issue: 'Northern corn leaf blight', sev: 'Low', meas: 'Lesions below the ear leaf', thr: false }], { cond: '85°F, Humid, wind S 14 mph (example weather)', action: 'monitor', shared: false, review: '', sharedAt: '', approvedAt: '', rec: 'Watch upper canopy after rain.' });
+  // A recommendation on its own (two fields), and an applied record
+  put2('recs', { id: 'demo-r1', date: d(6, 27), growerId: DEMO_G, fieldIds: ['demo-f3', 'demo-f5'], title: 'Soybean POST with layered residual', rec: 'Apply Soybean POST (example) before waterhemp passes 4 in. Example Residual adds a layered residual.', mix: mixS, shared: true, sharedAt: d(6, 27) + 'T15:00:00Z', applyBy: d(7, 3),
+    applied: { 'demo-f3': { status: 'applied', date: d(6, 30) }, 'demo-f5': { status: 'applied', date: d(7, 1) } } });
+  // Crop notes, journal, layers, plan, activities
+  put2('cropnotes', { id: 'demo-cn1', crop: 'sugarbeet', date: d(7, 20), title: 'Sugarbeet update (example)', parts: { cond: 'Rows closing across the area. Good stands.', diseases: 'Cercospora showing up early on susceptible varieties. First fungicide at row closure.', todo: 'Plan your first Cercospora application now. Rotate modes of action.' }, growerIds: [DEMO_G], shared: true, sharedAt: d(7, 20) + 'T12:00:00Z' });
+  put2('notes', { id: 'demo-n1', kind: 'field', fieldId: 'demo-f6', growerId: DEMO_G, watch: true, text: 'Example watch-out: wet spot on the NE corner stays wet into June.', date: d(5, 1), season: Y, created: d(5, 1) });
+  put2('notes', { id: 'demo-n2', kind: 'meeting', meetType: 'Grower', title: 'Winter planning (example)', growerId: DEMO_G, fieldIds: [], text: 'Example meeting notes: talked about waterhemp on the Home Place and next year\'s soybean plan.', follow: [{ id: 'f1', text: 'Price out the soybean residual program (example)', due: `${+Y + 1}-01-15`, done: false }], date: d(12, 10), season: Y, created: d(12, 10) });
+  const zx = FL[5][6], zone = (k, x0, x1, nm) => ({ p: { Zone: nm }, polys: [[[[x0, zx[1]], [x0, zx[1] + zx[3]], [x1, zx[1] + zx[3]], [x1, zx[1]], [x0, zx[1]]]]] });
+  put2('layers', { id: 'demo-l1', fieldId: 'demo-f6', growerId: DEMO_G, name: 'Management zones (example)', kind: 'zone', year: Y, type: 'vector', attr: 'Zone', n: 3, created: d(3, 1),
+    feats: JSON.stringify([zone(0, zx[0], zx[0] + zx[2] * .35, 'High'), zone(1, zx[0] + zx[2] * .35, zx[0] + zx[2] * .7, 'Medium'), zone(2, zx[0] + zx[2] * .7, zx[0] + zx[2], 'Low')]) });
+  put2('plans', { id: 'demo-pl1', name: `${+Y + 1} soybeans: waterhemp program (example)`, growerId: DEMO_G, crop: 'soybean', year: String(+Y + 1), fieldIds: ['demo-f1', 'demo-f2'], weeds: ['Waterhemp', 'Kochia', 'Common lambsquarters'],
+    passes: [{ id: 'pa', name: 'PRE', items: [it('demo-p3', '1.33')] }, { id: 'pb', name: 'Early POST', items: [it('demo-p6', '8.5'), it('demo-p2', '32'), it('demo-p1', '32'), it('demo-p3', '1.33')] }], notes: 'Example plan.' });
+  put2('activities', { id: 'demo-a1', date: d(4, 15), growerId: DEMO_G, type: 'Soil sampling', fieldIds: ['demo-f1', 'demo-f2'], acres: '240', hours: '3', notes: 'Example activity' });
+  await Promise.all(w);
+  try { localStorage.setItem('fs:season', `${Y}|${THIS_YEAR}`); } catch {}
+  season = Y;
 }
 /* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
 const BD_FIRST = '2027';  // fields never driven are due this spring
@@ -2512,6 +2609,9 @@ function settings() {
       <div class="row"><select class="rq-type" data-id="${esc(r.id)}" style="width:auto;flex:1 1 220px" aria-label="Approve as"><option value="scout" ${r.kind === 'scout' ? 'selected' : ''}>Approve as scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${r.kind !== 'scout' && (g.name || '').toLowerCase() === (r.farm || '').toLowerCase() ? 'selected' : ''}>Approve as grower: ${esc(g.name)}</option>`).join('')}</select>
       <button class="btn sm go" data-act="approveReq" data-id="${esc(r.id)}">Approve</button><button class="btn sm warn" data-act="declineReq" data-id="${esc(r.id)}">${armed === 'r' + r.id ? 'Tap again' : 'Decline'}</button></div></div>`).join('')}</div>
     ${!growerList().length ? '<p class="small muted">To approve a grower, add their grower record first (Growers tab).</p>' : ''}</div>` : ''}
+  ${isBoss() && !DEMO ? `<div class="sec"><h2>Demo for prospects</h2><p class="small muted" style="margin-top:0">A made-up operation (Example Farm, Joe Farmer) on a plain map, kept only on the device showing it. Nothing in it touches your real data. Switch between the grower's view and yours.</p>
+    <div class="row"><button class="btn go" data-act="openDemo">Open the demo</button><span class="small">Share link: <b>${esc(location.origin + location.pathname)}?demo</b></span></div>
+    ${[...growerRecs.values()].some(g => /^Sample\b/i.test(g.name || '')) ? `<p class="small" style="margin:10px 0 4px">You also have the old sample fields in your real data.</p><button class="btn warn" data-act="rmSample">${armed === 'rmS' ? 'Tap again to remove them' : 'Remove sample data'}</button>` : ''}</div>` : ''}
   ${isBoss() ? `<div class="sec"><h2>Your name on reports</h2><p class="small muted" style="margin-top:0">Fills in "Scouted by" on your visits. Scouts' names come from their accounts (set them under Team below).</p><input id="set_myname" value="${esc(ownerName())}" placeholder="e.g. Jake Hoversten" style="max-width:360px"></div>` : ''}
   ${cloud && owner ? `<div class="sec"><h2>Team and grower access</h2><p class="small" style="margin-top:0"><b>Scouts</b> see and edit everything in HoverView. <b>Growers</b> sign in to HCC Connect and see only their own fields. Either one creates their own password on the sign-in screen with the email you add here.</p>
     <div class="list">${mem.map(m => `<div class="item"><div>${esc(m.id)}<div class="small muted">${roleLabel(m)}</div>${m.role !== 'grower' ? `<input class="m-name" data-id="${esc(m.id)}" value="${esc(m.name || '')}" placeholder="Name on reports" style="margin-top:4px;max-width:240px;padding:4px 8px" aria-label="Name for ${esc(m.id)}">` : ''}</div><div class="row"><select class="m-type" data-id="${esc(m.id)}" style="width:auto" aria-label="Account type for ${esc(m.id)}"><option value="scout" ${m.role !== 'grower' ? 'selected' : ''}>Scout</option>${growerList().map(g => `<option value="g:${esc(g.id)}" ${m.role === 'grower' && m.growerId === g.id ? 'selected' : ''}>Grower: ${esc(g.name)}</option>`).join('')}</select><button class="btn sm warn" data-act="rmMember" data-id="${esc(m.id)}">${armed === 'm' + m.id ? 'Tap again' : 'Remove'}</button></div></div>`).join('') || '<p class="small muted">Only you so far.</p>'}</div>
@@ -2913,6 +3013,13 @@ const acts = {
   locAdd: () => document.getElementById('locList').insertAdjacentHTML('beforeend', locRow({}, !document.querySelector('.lc-main:checked'))), locDel: (_, b) => b.closest('.locrow').remove(),
   repAdd: () => document.getElementById('repList').insertAdjacentHTML('beforeend', repRow({})), repDel: (_, b) => b.closest('.reprow').remove(),
   delRetailer: id => { if (armed !== 'RT' + id) { armed = 'RT' + id; render(); return; } del('retailers', id); toast('Retailer deleted'); go({ name: 'retailers' }); },
+  demoView: v => { try { localStorage.setItem('fs:demoview', v); } catch {} location.reload(); },
+  demoReset: async () => { if (!confirm('Start the demo over with fresh example data?')) return; await store.wipeAll?.(); location.reload(); },
+  demoExit: () => { location.href = location.pathname; },
+  openDemo: () => { window.open(location.pathname + '?demo', '_blank'); },
+  rmSample: () => { const gs = [...growerRecs.values()].filter(g => /^Sample\b/i.test(g.name || '')), ids = new Set(gs.map(g => g.id)); if (!gs.length) { toast('No sample data found'); return; }
+    if (armed !== 'rmS') { armed = 'rmS'; render(); return; } armed = null;
+    [...visits.values()].filter(v => ids.has(v.growerId)).forEach(v => del('visits', v.id)); [...fields.values()].filter(f => ids.has(f.growerId)).forEach(f => del('fields', f.id)); gs.forEach(g => del('growers', g.id)); toast('Sample data removed'); render(); },
   fuAdd: () => { document.getElementById('fuList').insertAdjacentHTML('beforeend', fuRow({})); [...document.querySelectorAll('.fu-text')].pop()?.focus(); },
   fuDel: (_, b) => b.closest('.furow').remove(),
   fuDone: k => { const [nid, uidd] = k.split('|'), n = notes.get(nid); if (!n) return; put('notes', { ...n, follow: (n.follow || []).map(u => u.id === uidd ? { ...u, done: true, doneAt: today() } : u) }); toast('Done'); render(); },
@@ -3125,6 +3232,7 @@ function badge() { const r = document.getElementById('n-reports'), w = isBoss() 
   const b = document.getElementById('n-settings'), n = [...requests.values()].filter(r => r.status === 'pending').length; if (b) { b.textContent = n ? `⚙ ${n}` : '⚙'; b.title = n ? `${n} access request${n === 1 ? '' : 's'} waiting` : 'Settings'; } }
 // Owner has no team entry; scouts and growers do. Remembered on the device so it works offline.
 async function whoAmI() {
+  if (DEMO) { if (!(await store.get('growers', DEMO_G))) await seedDemo(); me = demoView() === 'grower' ? { role: 'grower', growerId: DEMO_G, name: '' } : { role: 'owner' }; return; }
   if (store.mode !== 'cloud') { me = { role: 'owner' }; return; }
   const key = 'fs:me:' + (user.email || '').toLowerCase();
   try { const m = await store.get('members', (user.email || '').toLowerCase()); me = m ? { role: m.role || 'scout', growerId: m.growerId || '', name: m.name || '' } : { role: 'owner' }; try { localStorage.setItem(key, JSON.stringify(me)); } catch {} }
@@ -3162,7 +3270,7 @@ function subscribeAll() {
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
-  try { store = await createStore(CFG); }
+  try { store = await createStore(CFG, { demo: DEMO }); }
   catch (e) { app.innerHTML = `<div class="auth sec"><h2>Can't start</h2><p>${esc(e.message || e)}</p><p class="small muted">The first launch needs an internet connection to load the map and sync tools.</p><button class="btn go" data-act="retry">Try again</button></div>`; return; }
   store.onError = (e, c) => { if (c === 'notes') { toast('Could not save the note — the updated Firebase rules may not be published yet'); return; } if (c === 'growers') { toast('Could not save the grower — the new Firebase rules may not be published yet'); return; } if (c === 'members') { members.clear(); toast('Only the account owner can change the team'); render(); return; } if (e?.code === 'permission-denied') { denied = true; render(); } else toast('Could not save: ' + (e?.message || e)); };
   user = undefined; render();

@@ -40,8 +40,11 @@ export function makeMap(el, opts = {}) {
   setLayer(map, pref('layer', 'imagery'));
   return map;
 }
+let DEMO = false;
+export const setDemo = v => { DEMO = v; };
 export function setLayer(map, kind) {
   map._fsLayers.forEach(l => l.remove());
+  if (DEMO) { map._fsLayers = []; map._fsKind = kind; map.getContainer?.()?.classList.add('demomap'); return; }
   const base = L.tileLayer(BASE + '{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 21, attribution: ATTR });
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
