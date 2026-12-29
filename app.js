@@ -3,7 +3,7 @@ import { createStore } from './store.js';
 import * as M from './mapview.js';
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29a'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29b'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -96,7 +96,7 @@ const mapState = { draw: null, spots: true, panel: null, saving: null, locate: f
 const toast = t => { const e = document.getElementById('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 3400); };
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
-const BOSS_ONLY = new Set(['eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
+const BOSS_ONLY = new Set(['locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
 const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
@@ -1186,9 +1186,12 @@ function sendBox(v) {
 /* ---------- Equipment on farms, and the retailer list ---------- */
 const EQ_TYPES = { 'Power units': ['Tractor', 'Self-propelled sprayer', 'Combine', 'Swather / windrower', 'Floater / spreader truck'], Implements: ['Planter', 'Drill / air seeder', 'Pull-type sprayer', 'Tillage', 'Strip-till bar', 'Fertilizer / NH3 applicator', 'Beet harvester', 'Beet defoliator', 'Other'] };
 const SELLS = ['Seed', 'Chemical', 'Fertilizer', 'Custom application', 'Agronomy / scouting', 'Soil sampling', 'Fuel', 'Equipment'];
+const locsOf = r => r?.locations?.length ? r.locations : r?.town || r?.phone ? [{ id: 'main', town: r.town || '', phone: r.phone || '' }] : [];
+const locName = l => [l.town, l.address].filter(Boolean).join(', ') || 'Location';
+const locRow = (l = {}) => `<div class="row locrow" data-id="${esc(l.id || uid())}" style="margin:4px 0"><input class="lc-town" value="${esc(l.town || '')}" placeholder="Town, e.g. Wahpeton" style="flex:1 1 150px" aria-label="Town"><input class="lc-address" value="${esc(l.address || '')}" placeholder="Address" style="flex:2 1 200px" aria-label="Address"><input class="lc-phone" value="${esc(l.phone || '')}" placeholder="Phone" inputmode="tel" style="flex:1 1 130px" aria-label="Phone"><input class="lc-notes" value="${esc(l.notes || '')}" placeholder="Notes, e.g. chemical warehouse" style="flex:2 1 180px" aria-label="Notes"><button type="button" class="btn sm warn" data-act="locDel" aria-label="Remove location">×</button></div>`;
 const retailerList = () => [...retailers.values()].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 const eqLine = e => [e.make, e.model].filter(Boolean).join(' ') + (e.size ? ` · ${e.size}` : '') + (e.details ? ` · ${e.details}` : '');
-const buyLine = b => { const r = retailers.get(b.retailerId); return `${r ? r.name : b.name || 'Retailer'}${(b.what || []).length ? ` (${b.what.join(', ')})` : ''}${b.rep ? ` · rep ${b.rep}` : ''}`; };
+const buyLine = b => { const r = retailers.get(b.retailerId), lc = locsOf(r).find(l => l.id === b.locId); return `${r ? r.name : b.name || 'Retailer'}${lc && locsOf(r).length > 1 ? ` – ${locName(lc)}` : ''}${(b.what || []).length ? ` (${b.what.join(', ')})` : ''}${b.rep ? ` · rep ${b.rep}` : ''}`; };
 function eqRow(e = {}) {
   return `<div class="eqrow" data-id="${esc(e.id || uid())}"><select class="eq-type" aria-label="Type">${Object.entries(EQ_TYPES).map(([g, l]) => `<optgroup label="${g}">${l.map(t => `<option ${t === e.type ? 'selected' : ''}>${t}</option>`).join('')}</optgroup>`).join('')}</select>
     <input class="eq-make" value="${esc(e.make || '')}" placeholder="Manufacturer, e.g. John Deere" aria-label="Manufacturer"><input class="eq-model" value="${esc(e.model || '')}" placeholder="Model, e.g. 1775NT" aria-label="Model">
@@ -1197,19 +1200,20 @@ function eqRow(e = {}) {
 }
 function buyRow(b = {}) {
   const r = retailers.get(b.retailerId), what = r?.sells?.length ? r.sells : SELLS, dl = 'reps-' + (b.retailerId || 'x');
-  return `<div class="buyrow" data-id="${esc(b.id || uid())}"><div class="row"><select class="by-ret" aria-label="Retailer" style="flex:1 1 220px"><option value="">Pick a retailer…</option>${retailerList().map(x => `<option value="${esc(x.id)}" ${x.id === b.retailerId ? 'selected' : ''}>${esc(x.name)}${x.town ? ` · ${esc(x.town)}` : ''}</option>`).join('')}</select>
+  return `<div class="buyrow" data-id="${esc(b.id || uid())}"><div class="row"><select class="by-ret" aria-label="Retailer" style="flex:1 1 220px"><option value="">Pick a retailer…</option>${retailerList().map(x => `<option value="${esc(x.id)}" ${x.id === b.retailerId ? 'selected' : ''}>${esc(x.name)}${locsOf(x).length === 1 && locsOf(x)[0].town ? ` · ${esc(locsOf(x)[0].town)}` : ''}</option>`).join('')}</select>
+    ${locsOf(r).length > 1 ? `<select class="by-loc" aria-label="Location" style="flex:1 1 160px"><option value="">Any location</option>${locsOf(r).map(l => `<option value="${esc(l.id)}" ${l.id === b.locId ? 'selected' : ''}>${esc(locName(l))}</option>`).join('')}</select>` : ''}
     <input class="by-rep" list="${dl}" value="${esc(b.rep || '')}" placeholder="Their rep" style="flex:1 1 180px" aria-label="Rep"><datalist id="${dl}">${(r?.reps || []).map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
     <button type="button" class="btn sm warn" data-act="buyDel" aria-label="Remove">×</button></div>
     <div class="row" style="margin-top:4px"><span class="small muted">Buys:</span>${what.map(w => `<label class="chk" style="display:flex;gap:5px;align-items:center;margin:0 10px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="by-what" value="${esc(w)}" ${(b.what || []).includes(w) ? 'checked' : ''}> ${esc(w)}</label>`).join('')}</div></div>`;
 }
 const readEq = () => [...document.querySelectorAll('.eqrow')].map(r => { const g = c => r.querySelector('.eq-' + c)?.value.trim() || ''; return { id: r.dataset.id, type: g('type'), make: g('make'), model: g('model'), size: g('size'), details: g('details') }; }).filter(e => e.make || e.model || e.size || e.details);
-const readBuys = () => [...document.querySelectorAll('.buyrow')].map(r => ({ id: r.dataset.id, retailerId: r.querySelector('.by-ret').value, rep: r.querySelector('.by-rep').value.trim(), what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) })).filter(b => b.retailerId);
+const readBuys = () => [...document.querySelectorAll('.buyrow')].map(r => ({ id: r.dataset.id, retailerId: r.querySelector('.by-ret').value, locId: r.querySelector('.by-loc')?.value || '', rep: r.querySelector('.by-rep').value.trim(), what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) })).filter(b => b.retailerId);
 // Retailers: entered once, with what they sell and their reps.
 function retailersView() {
   const l = retailerList(), boss = isBoss();
   const users = id => growerList().filter(g => Object.values(g.farmInfo || {}).some(d => (d.buys || []).some(b => b.retailerId === id)));
   return `<div class="title"><h2>Retailers</h2><div class="row"><button class="btn" data-act="growersPage">← Growers</button>${boss ? '<button class="btn go" data-act="newRetailer">+ New retailer</button>' : ''}</div></div>
-  <div class="list">${l.map(r => `<button class="item" data-act="${boss ? 'editRetailer' : 'growersPage'}" data-id="${esc(r.id)}"><div><h3>${esc(r.name)}${r.town ? ` <span class="small muted" style="font-weight:500">· ${esc(r.town)}</span>` : ''}</h3>
+  <div class="list">${l.map(r => `<button class="item" data-act="${boss ? 'editRetailer' : 'growersPage'}" data-id="${esc(r.id)}"><div><h3>${esc(r.name)}${locsOf(r).length ? ` <span class="small muted" style="font-weight:500">· ${esc(locsOf(r).map(l => l.town || locName(l)).join(', '))}</span>` : ''}</h3>
     <div class="small">${esc((r.sells || []).join(', '))}</div><div class="small muted">${(r.reps || []).map(p => esc([p.name, p.handles].filter(Boolean).join(': '))).join(' · ')}${users(r.id).length ? ` · used by ${users(r.id).map(g => esc(g.name)).join(', ')}` : ''}</div></div></button>`).join('')
     || `<div class="empty"><h2>No retailers yet</h2><p class="muted">Add the co-ops and dealers in your area, with what they sell and their reps. Then check them off in each grower's farm details.</p></div>`}</div>`;
 }
@@ -1218,8 +1222,8 @@ function retailerForm() {
   const r = view.id ? retailers.get(view.id) || {} : {};
   return `<div class="title"><h2>${view.id ? 'Edit retailer' : 'New retailer'}</h2></div><form id="rtform" class="sec"><div class="grid">
     <div><label for="rt_name">Name</label><input id="rt_name" required value="${esc(r.name || '')}" placeholder="e.g. CHS Ag Services"></div>
-    <div><label for="rt_town">Location</label><input id="rt_town" value="${esc(r.town || '')}" placeholder="e.g. Wahpeton"></div>
     <div><label for="rt_phone">Main phone</label><input id="rt_phone" inputmode="tel" value="${esc(r.phone || '')}"></div></div>
+    <label style="margin-top:12px">Locations</label><div id="locList">${(locsOf(r).length ? locsOf(r) : [{}]).map(locRow).join('')}</div><button type="button" class="btn sm" data-act="locAdd">+ Add a location</button>
     <label style="margin-top:12px">Sells</label><div class="row">${SELLS.map(w => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="rt-sell" value="${esc(w)}" ${(r.sells || []).includes(w) ? 'checked' : ''}> ${esc(w)}</label>`).join('')}</div>
     <label style="margin-top:12px">Reps</label><div id="repList">${(r.reps?.length ? r.reps : [{}]).map(repRow).join('')}</div><button type="button" class="btn sm" data-act="repAdd">+ Add a rep</button>
     <label for="rt_notes" style="margin-top:12px">Notes</label><textarea id="rt_notes">${esc(r.notes || '')}</textarea>
@@ -1228,7 +1232,8 @@ function retailerForm() {
 }
 function saveRetailer() {
   const g = k => document.getElementById('rt_' + k)?.value.trim() || '', base = view.id ? retailers.get(view.id) : { id: uid() };
-  const o = { ...base, name: g('name'), town: g('town'), phone: g('phone'), notes: g('notes'), sells: [...document.querySelectorAll('.rt-sell:checked')].map(c => c.value),
+  const locations = [...document.querySelectorAll('.locrow')].map(r => ({ id: r.dataset.id, ...Object.fromEntries(['town', 'address', 'phone', 'notes'].map(k => [k, r.querySelector('.lc-' + k).value.trim()])) })).filter(l => l.town || l.address || l.phone || l.notes);
+  const o = { ...base, name: g('name'), town: locations[0]?.town || '', locations, phone: g('phone'), notes: g('notes'), sells: [...document.querySelectorAll('.rt-sell:checked')].map(c => c.value),
     reps: [...document.querySelectorAll('.reprow')].map(r => Object.fromEntries(['name', 'handles', 'phone', 'email'].map(k => [k, r.querySelector('.rp-' + k).value.trim()]))).filter(p => p.name || p.phone || p.email) };
   if (!o.name) { toast('Name the retailer'); return; }
   put('retailers', o); toast('Retailer saved'); go(view.back || { name: 'retailers' });
@@ -2807,6 +2812,7 @@ const acts = {
   buyDel: (_, b) => b.closest('.buyrow').remove(),
   retailersPage: () => go({ name: 'retailers' }), growersPage: () => go({ name: 'growers' }),
   newRetailer: () => go({ name: 'retailerForm' }), editRetailer: id => go({ name: 'retailerForm', id }),
+  locAdd: () => document.getElementById('locList').insertAdjacentHTML('beforeend', locRow({})), locDel: (_, b) => b.closest('.locrow').remove(),
   repAdd: () => document.getElementById('repList').insertAdjacentHTML('beforeend', repRow({})), repDel: (_, b) => b.closest('.reprow').remove(),
   delRetailer: id => { if (armed !== 'RT' + id) { armed = 'RT' + id; render(); return; } del('retailers', id); toast('Retailer deleted'); go({ name: 'retailers' }); },
   editLayer: id => go({ name: 'layerForm', id }),
@@ -2939,7 +2945,7 @@ app.addEventListener('change', async e => {
     else if (t.id === 'pl_crop') d.passes.forEach(ps => ps.items = ps.items.map(i => ({ ...planSnap(i, d), rate: i.rate })));
     render(); return;
   }
-  if (e.target.classList.contains('by-ret')) { const r = e.target.closest('.buyrow'), b = { id: r.dataset.id, retailerId: e.target.value, rep: r.querySelector('.by-rep').value, what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) }; r.outerHTML = buyRow(b); return; }
+  if (e.target.classList.contains('by-ret')) { const r = e.target.closest('.buyrow'), b = { id: r.dataset.id, retailerId: e.target.value, locId: '', rep: r.querySelector('.by-rep').value, what: [...r.querySelectorAll('.by-what:checked')].map(c => c.value) }; r.outerHTML = buyRow(b); return; }
   if (id === 'set_myname') { try { localStorage.setItem('fs:myname', e.target.value.trim()); } catch {} toast('Saved'); return; }
   if (e.target.classList.contains('m-name')) { const old = members.get(e.target.dataset.id); if (old) { put('members', { ...old, name: e.target.value.trim() }); toast('Name saved'); } return; }
   if (id === 'st_method') { readVisit(); draft.stands = { ...(readStand() || {}), method: e.target.value }; if (!draft.stands.counts?.length) draft.stands.counts = [{ zone: '', n: '' }]; render(); return; }
