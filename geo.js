@@ -146,7 +146,6 @@ const E=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 // opt.imagery: draw over aerial imagery, zoomed out so the land around the field shows too.
 function svg(polys,pins=[],extra=[],labels=[],opt={}){
   let pts=[...polys.flat(2),...pins.map(p=>[+p.lng,+p.lat]),...extra,...labels.map(l=>[+l.lng,+l.lat])];if(!pts.length)return null;
-  if(window.HCC_DEMO)opt={...opt,imagery:false};
   if(opt.imagery){let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity;for(const[x,y]of pts){a=Math.min(a,x);b=Math.max(b,x);c=Math.min(c,y);d=Math.max(d,y)}const k=kx((c+d)/2),mx=Math.max(400/k,(b-a)*.45),my=Math.max(400/KY,(d-c)*.45);pts=[...pts,[a-mx,c-my],[b+mx,d+my]];}
 
   const F=frame(pts,opt.imagery?10:labels.length?95:50),f=n=>n.toFixed(1),img=!!opt.imagery;

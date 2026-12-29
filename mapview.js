@@ -44,7 +44,6 @@ let DEMO = false;
 export const setDemo = v => { DEMO = v; };
 export function setLayer(map, kind) {
   map._fsLayers.forEach(l => l.remove());
-  if (DEMO) { map._fsLayers = []; map._fsKind = kind; map.getContainer?.()?.classList.add('demomap'); return; }
   const base = L.tileLayer(BASE + '{z}/{y}/{x}', { maxNativeZoom: 16, maxZoom: 21, attribution: ATTR });
   map._fsLayers = [base.addTo(map)];
   if (kind === 'naip') map._fsLayers.push(new NaipLayer('', { minZoom: 15, maxNativeZoom: 18, maxZoom: 21, errorTileUrl: BLANK }).addTo(map));
@@ -55,7 +54,7 @@ export function setLayer(map, kind) {
   //   zoom 8-10  counties: lines (USGS) and one name per county
   //   zoom 11-13 townships: survey township lines, one label each: civil township name over T-R
   //   zoom 14+   sections: section and township lines, one number per section
-  if (plssOn()) map._fsLayers.push(overlay('govunits', 'show:23', 7).addTo(map), plssLayer(map));
+  if (plssOn() && !DEMO) map._fsLayers.push(overlay('govunits', 'show:23', 7).addTo(map), plssLayer(map));
   map._fsKind = kind;
 }
 

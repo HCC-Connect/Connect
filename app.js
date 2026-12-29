@@ -2,10 +2,15 @@ import CFG from './config.js';
 import { createStore } from './store.js';
 import * as M from './mapview.js';
 const DEMO = new URLSearchParams(location.search).has('demo');
-if (DEMO) { window.HCC_DEMO = true; M.setDemo(true); document.documentElement.classList.add('demo'); }
+if (DEMO) {
+  window.HCC_DEMO = true; M.setDemo(true); document.documentElement.classList.add('demo');
+  // Keep the demo's settings (season, map view, colors) apart from the real app's on this device.
+  const P = Storage.prototype, g = P.getItem, st = P.setItem, rm = P.removeItem, k = x => x === 'fs:demoview' ? x : 'demo:' + x;
+  P.getItem = function (x) { return g.call(this, k(x)); }; P.setItem = function (x, v) { return st.call(this, k(x), v); }; P.removeItem = function (x) { return rm.call(this, k(x)); };
+}
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29f'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29g'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1753,7 +1758,7 @@ const demoView = () => { try { return localStorage.getItem('fs:demoview') || 'gr
 const demoYear = () => String(+THIS_YEAR - (new Date().getMonth() >= 6 ? 0 : 1));
 function demoBar() {
   if (!DEMO) return '';
-  return `<div class="demobar no-print"><b>DEMO · example data only, not a real farm</b><span class="row" style="gap:6px">View as:<button class="btn sm ${demoView() === 'grower' ? 'on' : ''}" data-act="demoView" data-id="grower">Grower (HCC Connect)</button><button class="btn sm ${demoView() === 'owner' ? 'on' : ''}" data-act="demoView" data-id="owner">Consultant (HoverView)</button><button class="btn sm" data-act="demoReset">Reset demo</button><button class="btn sm" data-act="demoExit">Exit demo</button></span></div>`;
+  return `<div class="demobar no-print"><b>DEMO · made-up data, drawn on public NDSU research land, not a real farm</b><span class="row" style="gap:6px">View as:<button class="btn sm ${demoView() === 'grower' ? 'on' : ''}" data-act="demoView" data-id="grower">Grower (HCC Connect)</button><button class="btn sm ${demoView() === 'owner' ? 'on' : ''}" data-act="demoView" data-id="owner">Consultant (HoverView)</button><button class="btn sm" data-act="demoReset">Reset demo</button><button class="btn sm" data-act="demoExit">Exit demo</button></span></div>`;
 }
 function demoPic(kind) {
   const c = document.createElement('canvas'); c.width = 640; c.height = 480; const x = c.getContext('2d');
@@ -1769,7 +1774,7 @@ async function seedDemo() {
   const Y = demoYear(), P = String(+Y - 1), d = (m, day) => `${Y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`, w = [];
   const put2 = (c, o) => w.push(store.put(c, o));
   const box = (a, b, wd, h) => [[[[a, b], [a, b + h], [a + wd, b + h], [a + wd, b], [a, b]]]];
-  const L0 = -96.95, B0 = 46.20, Q = [.01045, .00724];
+  const W1 = .00534, H1 = .00362;   // a quarter mile each way at this latitude
   const legal = n => ({ custom: `Example legal description ${n} (demo only)` });
   // Retailer, varieties, products, mixes
   put2('retailers', { id: 'demo-r1', name: 'Example Co-op (demo)', phone: '555-0150', sells: ['Seed', 'Chemical', 'Fertilizer', 'Custom application'], locations: [{ id: 'l1', address: { street: '1 Main Street', city: 'Anytown', state: 'ND', zip: '00000' }, town: 'Anytown' }], mainLoc: 'l1', reps: [{ name: 'Pat Example', handles: 'chemical' }, { name: 'Sam Sample', handles: 'seed' }] });
@@ -1790,18 +1795,18 @@ async function seedDemo() {
   put2('mixes', { id: 'demo-m1', name: mixF.name, crops: ['sugarbeet'], carrier: '15', items: mixF.items.map(i => ({ productId: i.productId, rate: i.rate })) });
   put2('mixes', { id: 'demo-m2', name: mixS.name, crops: ['soybean'], carrier: '15', items: mixS.items.map(i => ({ productId: i.productId, rate: i.rate })) });
   // Grower
-  put2('growers', { id: DEMO_G, name: 'Example Farm (Joe Farmer)', phone: '555-0100', email: 'joe@example.com', address: { street: '123 Example Road', city: 'Anytown', state: 'ND', zip: '00000' }, farms: ['Home Place', 'River Farm'], notes: 'DEMO grower — not a real operation.',
+  put2('growers', { id: DEMO_G, seedVer: 2, name: 'Example Farm (Joe Farmer)', phone: '555-0100', email: 'joe@example.com', address: { street: '123 Example Road', city: 'Anytown', state: 'ND', zip: '00000' }, farms: ['Home Place', 'River Farm'], notes: 'DEMO grower — not a real operation.',
     farmInfo: { '*': { rows: { sugarbeet: '22', corn: '30', soybean: '30', wheat: '7.5' }, seed: { corn: '32,000 seeds/ac', soybean: '150,000 seeds/ac', sugarbeet: '62,000 seeds/ac' }, tillage: 'Minimum till', drainage: 'Most fields pattern tiled', applicator: 'Grower sprays; co-op flies fungicide', access: 'Example: gate code 0000',
       equip: [{ id: 'e1', type: 'Tractor', make: 'Example Tractor Co.', model: 'T-400', size: '400 hp' }, { id: 'e2', type: 'Planter', make: 'Example Implement', model: 'P-24', size: '24 row, 30 in' }, { id: 'e3', type: 'Self-propelled sprayer', make: 'Example Sprayer', model: 'S-1200', size: '120 ft, 1,200 gal' }],
       buys: [{ id: 'b1', retailerId: 'demo-r1', locId: 'l1', what: ['Chemical', 'Fertilizer'], rep: 'Pat Example' }] } } });
   // Fields
   const FL = [
-    ['demo-f1', 'Example 1 · Home NE', 'Home Place', 'sugarbeet', 'wheat', V.b, [L0, B0, Q[0], Q[1]], -60],
-    ['demo-f2', 'Example 2 · Home SE', 'Home Place', 'corn', 'soybean', V.c, [L0, B0 - Q[1] - .0005, Q[0], Q[1]], -55],
-    ['demo-f3', 'Example 3 · Home W 80', 'Home Place', 'soybean', 'corn', V.s, [L0 - Q[0] / 2 - .0005, B0, Q[0] / 2, Q[1]], -45],
-    ['demo-f4', 'Example 4 · River N', 'River Farm', 'wheat', 'sugarbeet', V.wt, [L0 + .03, B0 + .01, Q[0], Q[1]], -75],
-    ['demo-f5', 'Example 5 · River S', 'River Farm', 'soybean', 'wheat', V.sc, [L0 + .03, B0 + .01 - Q[1] - .0005, Q[0], Q[1]], -45],
-    ['demo-f6', 'Example 6 · Tiled 160', 'River Farm', 'corn', 'soybean', V.c, [L0 + .03 + Q[0] + .0005, B0 + .01, Q[0], Q[1]], -55]];
+    ['demo-f1', 'Example 1 · North 80', 'Home Place', 'sugarbeet', 'wheat', V.b, [-99.1400, 47.5045, W1, H1 * 2], -60],
+    ['demo-f2', 'Example 2 · Home 40', 'Home Place', 'corn', 'soybean', V.c, [-99.1400, 47.5003, W1, H1], -55],
+    ['demo-f3', 'Example 3 · West 80', 'Home Place', 'soybean', 'corn', V.s, [-99.1462, 47.5003, W1, H1 * 2], -45],
+    ['demo-f4', 'Example 4 · South 40', 'River Farm', 'wheat', 'sugarbeet', V.wt, [-99.1400, 47.4961, W1, H1], -75],
+    ['demo-f5', 'Example 5 · Creek 40', 'River Farm', 'soybean', 'wheat', V.sc, [-99.1462, 47.4961, W1, H1], -45],
+    ['demo-f6', 'Example 6 · Tiled 90', 'River Farm', 'corn', 'soybean', V.c, [-99.1524, 47.4961, W1, H1 * 2.25], -55]];
   const planted = { sugarbeet: d(4, 28), corn: d(5, 5), soybean: d(5, 18), wheat: d(4, 20) };
   FL.forEach(([id, name, farm, crop, prev, v, b], n) => { const g = box(...b), c = Geo.centroid(g);
     put2('fields', { id, created: d(1, 15), name, grower: 'Example Farm (Joe Farmer)', growerId: DEMO_G, farm, acres: Geo.acres(g).toFixed(1), geom: JSON.stringify(g), lat: c[1].toFixed(6), lng: c[0].toFixed(6), legal: legal(n + 1), notes: 'Demo field — made-up data.',
@@ -1838,6 +1843,7 @@ async function seedDemo() {
   put2('activities', { id: 'demo-a1', date: d(4, 15), growerId: DEMO_G, type: 'Soil sampling', fieldIds: ['demo-f1', 'demo-f2'], acres: '240', hours: '3', notes: 'Example activity' });
   await Promise.all(w);
   try { localStorage.setItem('fs:season', `${Y}|${THIS_YEAR}`); } catch {}
+  M.setPref('view', JSON.stringify({ lat: 47.5010, lng: -99.1450, z: 15 }));
   season = Y;
 }
 /* ---------- Boundary drives: drive each field's edge, then again every few years ---------- */
@@ -3232,7 +3238,7 @@ function badge() { const r = document.getElementById('n-reports'), w = isBoss() 
   const b = document.getElementById('n-settings'), n = [...requests.values()].filter(r => r.status === 'pending').length; if (b) { b.textContent = n ? `⚙ ${n}` : '⚙'; b.title = n ? `${n} access request${n === 1 ? '' : 's'} waiting` : 'Settings'; } }
 // Owner has no team entry; scouts and growers do. Remembered on the device so it works offline.
 async function whoAmI() {
-  if (DEMO) { if (!(await store.get('growers', DEMO_G))) await seedDemo(); me = demoView() === 'grower' ? { role: 'grower', growerId: DEMO_G, name: '' } : { role: 'owner' }; return; }
+  if (DEMO) { const dg = await store.get('growers', DEMO_G); if (dg && dg.seedVer !== 2) { await store.wipeAll(); location.reload(); return; } if (!dg) await seedDemo(); me = demoView() === 'grower' ? { role: 'grower', growerId: DEMO_G, name: '' } : { role: 'owner' }; return; }
   if (store.mode !== 'cloud') { me = { role: 'owner' }; return; }
   const key = 'fs:me:' + (user.email || '').toLowerCase();
   try { const m = await store.get('members', (user.email || '').toLowerCase()); me = m ? { role: m.role || 'scout', growerId: m.growerId || '', name: m.name || '' } : { role: 'owner' }; try { localStorage.setItem(key, JSON.stringify(me)); } catch {} }
