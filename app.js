@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-29g'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-29h'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1912,7 +1912,7 @@ function follow() {
   <div class="list">${vs.map(v => { const od = v.followUp < t, due = v.followUp === t, f = fields.get(v.fieldId) || {};
     return `<button class="item" data-act="report" data-id="${esc(v.id)}"><div><h3>${esc(fname(v.fieldId))}</h3><div class="small muted">${esc(f.grower || '')} · last visit ${fmt(v.date)}${v.stage ? ' at ' + esc(v.stage) : ''}</div>
     <div class="small">${(v.obs || []).filter(o => o.issue).map(o => esc(o.issue)).join(', ') || 'Re-scout'}${(v.pins || []).length ? ` · ${v.pins.length} spot${v.pins.length === 1 ? '' : 's'} to re-check` : ''}</div></div>
-    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || ((isBoss() && openFu().length) ? '' : '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>')}</div>${isBoss() ? noteFollowSec() : ''}${staff() ? bdList() : ''}`;
+    <span class="pill ${od ? 'p-treat' : due ? 'p-monitor' : 'p-new'}">${od ? 'Overdue · ' : due ? 'Today · ' : ''}${fmt(v.followUp)}</span></button>`; }).join('') || ((isBoss() && openFu().length) ? '' : '<div class="empty"><h2>All caught up</h2><p class="muted">Set a follow-up date on a visit and it shows up here.</p></div>')}</div>${backupDue() ? `<div class="banner" style="margin-top:18px"><b>Time for a backup.</b> ${lastBackup() ? `The last one on this device was ${fmt(lastBackup())}.` : 'None made on this device yet.'} <button class="btn sm go" data-act="backup" style="margin-left:8px">Back up everything</button></div>` : ''}${isBoss() ? noteFollowSec() : ''}${staff() ? bdList() : ''}`;
 }
 
 /* ---------- Products and tank mixes ---------- */
@@ -2627,7 +2627,8 @@ function settings() {
       <button class="btn go" type="submit">Add</button></form></div>` : ''}
   <div class="sec"><h2>Offline map imagery</h2><p class="small" id="cinfo">Checking…</p><p class="small muted">Save imagery from the Map tab with Save offline. Viewed tiles are also kept automatically.</p><button class="btn warn" data-act="clearTiles">${armed === 'tiles' ? 'Tap again to delete saved imagery' : 'Delete saved imagery'}</button></div>
   <div class="sec"><h2>Your data</h2><div class="row"><button class="btn" data-act="csv">Export visits (CSV)</button><button class="btn" data-act="backup">Back up everything (.json)</button>${fileBtn('impfile', busy || 'Import a backup')}</div>
-    <p class="small muted">Import a backup from the Claude version of Field scout (Fields page → Back up everything) or from this app. Items with the same ID are updated, not duplicated.</p></div>
+    <p class="small" style="margin:8px 0 0">${lastBackup() ? `Last backup on this device: <b>${fmt(lastBackup())}</b>.` : '<b>No backup made on this device yet.</b>'} A backup holds everything: growers, fields, visits, photos, journal and scans, recommendations, products and mixes, varieties, retailers, crop notes, plans, prices, map layers and the activity log. Download one each month and keep it somewhere safe (a USB drive or your own cloud storage).</p>
+    <p class="small muted">To restore, use Import a backup. Items with the same ID are updated, not duplicated.</p></div>
   <p class="small muted">App version ${VERSION}</p>
   <div class="sec"><h2>On the iPad</h2><p class="small" style="margin:0">Install: in Safari tap Share → <b>Add to Home Screen</b>. Location: allow it when asked; if you said no, go to Settings → Privacy & Security → Location Services → Safari Websites → While Using. Keep the app on screen while recording a drive — the iPad stops GPS for apps in the background.</p></div>`;
 }
@@ -2637,16 +2638,15 @@ async function importBackup(file) {
     const j = JSON.parse(await file.text());
     if (!Array.isArray(j.fields) || !Array.isArray(j.visits)) throw new Error('That is not a Field scout backup');
     const ph = Object.entries(j.photos || {});
-    (j.growers || []).forEach(g => put('growers', g));
-    (j.notes || []).forEach(n => put('notes', n));
-    j.fields.forEach(f => put('fields', f));
+    BACKUP_COLS.filter(c => c !== 'visits').forEach(c => (j[c] || []).forEach(o => o?.id && put(c, o)));
+    for (const [id, data] of Object.entries(j.scans || {})) { try { await store.put('scans', { id, data, created: new Date().toISOString() }); scanCache.set(id, data); } catch {} }
     for (const [i, [id, data]] of ph.entries()) {
       busy = `Importing photos ${i + 1} of ${ph.length}…`; const el = document.querySelector('label[for=impfile]'); if (el) el.textContent = busy;
       try { const small = data.length < 850000 ? data : await shrink(await (await fetch(data)).blob()); await store.putPhoto({ id, data: small, created: new Date().toISOString() }); photoCache.set(id, small); } catch {}
     }
     j.visits.forEach(v => put('visits', v));
     migrated = false; migrate();
-    busy = ''; toast(`Imported ${j.fields.length} fields, ${j.visits.length} visits, ${ph.length} photos`); go({ name: 'map' });
+    busy = ''; toast(`Restored ${j.fields.length} fields, ${j.visits.length} visits, ${(j.recs || []).length} recommendations, ${ph.length} photos${j.scans ? `, ${Object.keys(j.scans).length} scanned pages` : ''}`); go({ name: 'map' });
   } catch (e) { busy = ''; render(); toast(e.message || 'Could not import that file'); }
 }
 async function csv() {
@@ -2659,10 +2659,20 @@ async function csv() {
   });
   await shareFile(`Scouting visits ${today()}.csv`, rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 }
+// Everything you'd want back after a disaster (members and access requests are re-created by people signing in).
+const lastBackup = () => { try { return localStorage.getItem('fs:lastBackup') || ''; } catch { return ''; } };
+const backupDue = () => isBoss() && !DEMO && store?.mode === 'cloud' && (!lastBackup() || daysApart(lastBackup(), today()) > 30);
+const BACKUP_COLS = ['growers', 'fields', 'visits', 'notes', 'recs', 'products', 'mixes', 'varieties', 'retailers', 'cropnotes', 'activities', 'plans', 'prices', 'layers'];
 async function backup() {
   toast('Preparing backup…'); const photos = {};
   for (const id of new Set([...visits.values()].flatMap(v => v.photos || []))) { const d = await photoData(id); if (d) photos[id] = d; }
-  await shareFile(`Field scout backup ${today()}.json`, JSON.stringify({ app: 'field-scout', version: 1, exported: new Date().toISOString(), growers: [...growerRecs.values()], notes: [...notes.values()], fields: [...fields.values()], visits: [...visits.values()], photos }), 'application/json');
+  // Scanned notebook pages
+  const scans = {}; for (const id of new Set([...notes.values()].flatMap(n => n.scans || []))) { let d = scanCache.get(id); if (!d) { try { d = (await store.get('scans', id))?.data; } catch {} } if (d) scans[id] = d; }
+  const all = Object.fromEntries(BACKUP_COLS.map(c => [c, [...MAPS[c].values()]]));
+  const n = Object.values(all).reduce((t, l) => t + l.length, 0);
+  await shareFile(`HoverView backup ${today()}.json`, JSON.stringify({ app: 'field-scout', version: 2, exported: new Date().toISOString(), ...all, photos, scans }), 'application/json');
+  try { localStorage.setItem('fs:lastBackup', today()); } catch {}
+  toast(`Backup ready: ${n} records, ${Object.keys(photos).length} photos, ${Object.keys(scans).length} scanned pages`); if (view.name === 'settings') render();
 }
 
 /* ---------- Sample data ---------- */
