@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30g'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30i'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -309,7 +309,7 @@ function mapView() {
     ${d ? '' : seasonSel('m_season')}
     ${d ? '' : `<select id="m_color" aria-label="Color fields by">${[['status', 'Color: status'], ['crop', 'Color: crop'], ['farm', 'Color: farm'], ['grower', 'Color: grower'], ['drift', 'Color: drift sensitivity']].filter(([k]) => staff() || k !== 'grower').map(([k, l]) => `<option value="${k}" ${k === colorBy() ? 'selected' : ''}>${l}</option>`).join('')}</select>${colorBy() === 'drift' ? driftPicker() : ''}`}
     <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}${isBoss() ? '<button class="btn sm" data-act="bulk" title="Shapefile, KML/KMZ, GeoJSON or GPS track">+ From file</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
+    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${isBoss() ? `<details class="nfmenu"><summary class="btn sm gold">+ New field ▾</summary><div class="nfpop"><button class="btn sm" data-act="mNewField">Draw on the map</button><button class="btn sm" data-act="bulk" title="Shapefile, KML/KMZ, GeoJSON or GPS track">From a file…</button></div></details>` : staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
   <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
   <div id="mlegend" class="mlegend" hidden></div>
@@ -475,16 +475,33 @@ function fieldRow(f) {
     <div class="small">${l ? `Last scouted ${fmt(l.date)}${l.stage ? ` at ${esc(l.stage)}` : ''}${top ? ` — ${esc(top)}` : ''}` : (staff() ? '<span class="muted">No visits yet</span>' : '')}</div></div>${staff() ? pill(statusOf(f.id)) : ''}</button>`;
 }
 
+/* ---------- Grower and farm pick lists (type-ahead lists don't work well on an iPad) ---------- */
+function growerFarmPick(px, gname, farm, labels = {}) {
+  const gl = growerList().sort((a, b) => (a.name || '').localeCompare(b.name || '')), hit = gl.find(g => (g.name || '').toLowerCase() === (gname || '').toLowerCase()), newG = !!gname && !hit;
+  return `<div><label for="${px}_gsel">${labels.g || 'Grower'}</label><select id="${px}_gsel" class="gf-g" data-px="${px}"><option value="">— Pick a grower —</option>${gl.map(g => `<option value="${esc(g.name)}" ${hit?.id === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}<option value="__new" ${newG ? 'selected' : ''}>+ New grower…</option></select>
+    <input id="${px}_grower" value="${esc(gname || '')}" placeholder="New grower's name" style="margin-top:6px;${newG ? '' : 'display:none'}" aria-label="New grower's name"></div>
+  <div id="${px}_farmbox">${farmPick(px, hit, farm, labels.f)}</div>`;
+}
+function farmPick(px, g, farm, label) {
+  const fl = [...new Set(g?.farms || [])], newF = !!farm && !fl.includes(farm);
+  return `<label for="${px}_fsel">${label || 'Farm / operation'}</label><select id="${px}_fsel" class="gf-f" data-px="${px}"><option value="">${fl.length ? '— Pick a farm —' : '— None —'}</option>${fl.map(x => `<option ${x === farm ? 'selected' : ''}>${esc(x)}</option>`).join('')}<option value="__new" ${newF ? 'selected' : ''}>+ New farm…</option></select>
+    <input id="${px}_farm" value="${esc(farm || '')}" placeholder="New farm's name" style="margin-top:6px;${newF ? '' : 'display:none'}" aria-label="New farm's name">`;
+}
+function gfChange(t) {
+  const px = t.dataset.px, txt = document.getElementById(`${px}_${t.classList.contains('gf-g') ? 'grower' : 'farm'}`);
+  if (t.value === '__new') { txt.value = ''; txt.style.display = ''; txt.focus(); } else { txt.value = t.value; txt.style.display = 'none'; }
+  if (t.classList.contains('gf-g')) { const g = growerByNameOnly(t.value === '__new' ? '' : t.value); document.getElementById(`${px}_farmbox`).innerHTML = farmPick(px, g, ''); if (px === 'f') document.getElementById('f_grower').dispatchEvent(new Event('input', { bubbles: true })); }
+}
+
 /* ---------- Bulk boundary import ---------- */
 function bulk() {
   if (!pending) return `<div class="title"><h2>Import boundaries</h2></div><div class="sec"><p style="margin-top:0">Bring in one field or a whole operation at once. Each boundary in the file becomes a field; names, growers and farms are read from the file when it has them.</p>
     <div class="how"><div><b>Shapefile</b>Export from Operations Center, FieldView, SMS or county GIS. Pick the .zip, or the .shp, .dbf and .prj together.</div><div><b>KML / KMZ</b>From Google Earth or any mapping app.</div><div><b>GPX track</b>From a GPS tracking app — closed into a boundary. (Or use Record drive on the Map tab.)</div></div>
     <div class="row ${busy ? 'busy' : ''}">${fileBtn('bulkfile', busy || 'Choose boundary file(s)', 'btn go')}<button class="btn" data-act="home">Cancel</button></div><p class="small muted">${FORMATS}.</p></div>`;
-  const areas = pending.filter(f => f.area), g0 = Geo.guess(areas[0]?.props);
+  const areas = pending.filter(f => f.area), gs = areas.map(a => Geo.guess(a.props)), same = k => gs.every(x => (x[k] || '') === (gs[0]?.[k] || '')) ? gs[0]?.[k] || '' : '', g0 = { grower: same('grower'), farm: same('farm') };
   return `<div class="title"><h2>Import ${areas.length} boundar${areas.length === 1 ? 'y' : 'ies'}</h2></div>
   <form id="bform"><div class="sec"><h2>Apply to all</h2><div class="grid">
-    <div><label for="b_grower">Grower (if the file doesn't say)</label><input id="b_grower" list="glist" value="${esc(g0.grower)}"><datalist id="glist">${growers().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
-    <div><label for="b_farm">Farm (if the file doesn't say)</label><input id="b_farm" value="${esc(g0.farm)}"></div>
+    ${growerFarmPick('bk', g0.grower, g0.farm, { g: 'Grower', f: 'Farm' })}
     <div><label for="b_crop">Crop for ${season} (optional)</label><select id="b_crop"><option value="">Not set — add crops later</option>${Object.entries(CROPS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('')}</select></div></div></div>
   <div class="sec"><h2>Fields</h2><div class="list">${areas.map((f, i) => { const g = Geo.guess(f.props); return `<div class="item" style="grid-template-columns:auto minmax(0,1fr) auto"><input type="checkbox" class="b-on" data-i="${i}" checked aria-label="Import">
     <div><input class="b-name" data-i="${i}" value="${esc(f.name)}" aria-label="Field name"><div class="small muted" style="margin-top:4px">${esc([g.grower, g.farm].filter(Boolean).join(' · '))} ${f.line ? '· from GPS track' : ''}</div></div><b>${Geo.acres(f.area).toFixed(1)} ac</b></div>`; }).join('')}</div>
@@ -503,7 +520,7 @@ function saveBulk() {
   const made = [];
   for (const i of on) {
     const f = areas[i], p = Geo.guess(f.props), c = Geo.centroid(f.area);
-    const gr = growerByName(p.grower || g('b_grower')), farm = p.farm || g('b_farm');
+    const gr = growerByName(g('bk_grower') || p.grower), farm = g('bk_farm') || p.farm;
     if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
     const nf = { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: gr?.name || '', growerId: gr?.id || '', farm, years: g('b_crop') ? { [season]: { crop: g('b_crop') } } : {}, acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' }; put('fields', nf); made.push(nf.id);
   }
@@ -690,8 +707,7 @@ function fieldForm() {
   return `<div class="title"><h2>${view.id ? 'Edit field' : 'New field'}</h2>${ng ? `<p class="muted" style="margin:0">Boundary drawn · ${ng} acres</p>` : ''}</div>
   <form id="fform" class="sec"><div class="grid">
     ${inp('name', 'Field name', 'text', 'required')}
-    <div><label for="f_grower">Grower</label><input id="f_grower" list="glist" value="${esc(f.grower || '')}"><datalist id="glist">${growers().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
-    <div><label for="f_farm">Farm / operation</label><input id="f_farm" list="farmlist" value="${esc(f.farm || '')}"><datalist id="farmlist">${gfarms.map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+    ${growerFarmPick('f', f.grower || '', f.farm || '')}
     <div><label for="f_crop">${season} crop</label><select id="f_crop"><option value="">—</option>${Object.entries(CROPS).map(([k, c]) => `<option value="${k}" ${k === f.crop ? 'selected' : ''}>${c.label}</option>`).join('')}${f.crop && !CROPS[f.crop] ? `<option value="${esc(f.crop)}" selected>${esc(cropLabel(f.crop))}</option>` : ''}</select></div>
     ${inp('variety', season + ' other hybrid / variety (not in the list)', 'text', '', String(k.variety || '').split(', ').filter(x => x && !fieldVarNames(k).includes(x)).join(', '))}
     <div style="grid-column:1/-1" id="fVarBox">${fieldVarBox(f.crop, k)}</div>
@@ -3611,6 +3627,7 @@ function driftAutoLabels() {
   document.querySelectorAll('.p-driftT').forEach(sel => { const r = driftTraitOf(tp, sel.dataset.site, sel.dataset.trait); sel.options[0].textContent = `Auto: ${r ? DWORD[LV[r.v]] + (r.tol ? ' (tolerant)' : '') : 'not rated'}`; });
 }
 app.addEventListener('change', async e => {
+  if (e.target.matches?.('.gf-g, .gf-f')) { gfChange(e.target); return; }
   if (e.target.matches?.('.p-drift, .p-tolai')) driftAutoLabels();
   const id = e.target.id;
   if (e.target.classList.contains('bpick') && batch) { e.target.checked ? batch.add(e.target.dataset.id) : batch.delete(e.target.dataset.id); const b = document.getElementById('bsend'); if (b) { b.disabled = !batch.size; b.textContent = `Send ${batch.size} report${batch.size === 1 ? '' : 's'}`; } return; }
@@ -3766,3 +3783,5 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
     render(); setSync();
   });
 })();
+// Close the "+ New field" menu when tapping anywhere else.
+document.addEventListener('click', e => document.querySelectorAll('details.nfmenu[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }));
