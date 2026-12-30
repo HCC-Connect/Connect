@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30f'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30g'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1814,7 +1814,7 @@ async function ensureSoils(f, force) {
   if (!f?.geom || !isBoss() || soilBusy.has(f.id)) return;
   if (DEMO || !navigator.onLine) { if (force) toast(DEMO ? 'Soil maps are turned off in the demo' : 'You need a connection to get the soil map'); return; }
   const old = soilLayerOf(f.id), gk = gkOf(f); if (old && old.gk === gk && !force) return;
-  soilBusy.add(f.id); if (force) render();
+  soilBusy.add(f.id); if (force && !editing()) render();
   try {
     const polys = geomOf(f), units = await soilsFor(polys); if (!units.length) throw new Error('No soil survey data was found for this boundary');
     const total = Geo.acres(polys) || units.reduce((t, u) => t + u.ac, 0);
@@ -1824,7 +1824,7 @@ async function ensureSoils(f, force) {
     await put('layers', { ...(old || {}), id: old?.id || uid(), fieldId: f.id, growerId: cur.growerId || '', name: 'Soils (Web Soil Survey)', kind: 'ssurgo', type: 'vector', feats: pk.feats, n: feats.length, attr: 'Soil', op: old?.op ?? .55, gk, soils, source: 'USDA NRCS Soil Survey (SSURGO)', fetched: today(), created: old?.created || today() });
     toast(`Soil map ${old ? 'updated' : 'added'}: ${soils.length} soil type${soils.length === 1 ? '' : 's'} on ${cur.name || 'the field'}`);
   } catch (e) { if (force) toast(e.message || String(e)); else console.warn('Soil map', e); }
-  finally { soilBusy.delete(f.id); render(); }
+  finally { soilBusy.delete(f.id); if (!editing()) render(); }
 }
 function soilTable(f) {
   const l = soilLayerOf(f.id); if (!l?.soils?.length) return '';
@@ -3690,7 +3690,7 @@ app.addEventListener('change', async e => {
 });
 
 /* ---------- data + startup ---------- */
-const editing = () => ['visitForm', 'fieldForm', 'bulk', 'growerForm', 'noteForm'].includes(view.name) || !!pending || !!busy;
+const editing = () => ['visitForm', 'fieldForm', 'bulk', 'growerForm', 'noteForm'].includes(view.name) || /Form$/.test(view.name) || !!document.querySelector('main form:focus-within') || !!pending || !!busy;
 function setSync() {
   const el = document.getElementById('sync'); if (!el) return;
   const off = !navigator.onLine || pendingCols.size;
