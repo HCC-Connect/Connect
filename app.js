@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30e'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30f'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -309,7 +309,7 @@ function mapView() {
     ${d ? '' : seasonSel('m_season')}
     ${d ? '' : `<select id="m_color" aria-label="Color fields by">${[['status', 'Color: status'], ['crop', 'Color: crop'], ['farm', 'Color: farm'], ['grower', 'Color: grower'], ['drift', 'Color: drift sensitivity']].filter(([k]) => staff() || k !== 'grower').map(([k, l]) => `<option value="${k}" ${k === colorBy() ? 'selected' : ''}>${l}</option>`).join('')}</select>${colorBy() === 'drift' ? driftPicker() : ''}`}
     <select id="m_layer" aria-label="Imagery">${Object.entries(M.LAYERS).map(([k, l]) => `<option value="${k}" ${k === (localStorage.getItem('fs:layer') || 'imagery') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
+    ${d ? '' : `<button class="btn sm ${mapState.spots ? 'on' : ''}" data-act="mSpots">Spots</button><button class="btn sm ${M.plssOn() ? 'on' : ''}" data-act="mPlss">Sections</button>${staff() ? '<button class="btn sm gold" data-act="mNewField">+ New field</button>' : ''}${isBoss() ? '<button class="btn sm" data-act="bulk" title="Shapefile, KML/KMZ, GeoJSON or GPS track">+ From file</button>' : ''}<button class="btn sm" data-act="mOffline">Save offline</button>`}
   </div>
   <div class="mside"><button class="btn ${M.gps.id != null ? 'on' : ''}" data-act="mLocate" id="m_loc" aria-label="Show my location">◎</button>${d ? '' : '<button class="btn" data-act="mFit" aria-label="Show all fields">⤢</button>'}</div>
   <div id="mlegend" class="mlegend" hidden></div>
@@ -485,7 +485,7 @@ function bulk() {
   <form id="bform"><div class="sec"><h2>Apply to all</h2><div class="grid">
     <div><label for="b_grower">Grower (if the file doesn't say)</label><input id="b_grower" list="glist" value="${esc(g0.grower)}"><datalist id="glist">${growers().map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>
     <div><label for="b_farm">Farm (if the file doesn't say)</label><input id="b_farm" value="${esc(g0.farm)}"></div>
-    <div><label for="b_crop">Crop for ${season}</label><select id="b_crop">${Object.entries(CROPS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('')}</select></div></div></div>
+    <div><label for="b_crop">Crop for ${season} (optional)</label><select id="b_crop"><option value="">Not set — add crops later</option>${Object.entries(CROPS).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('')}</select></div></div></div>
   <div class="sec"><h2>Fields</h2><div class="list">${areas.map((f, i) => { const g = Geo.guess(f.props); return `<div class="item" style="grid-template-columns:auto minmax(0,1fr) auto"><input type="checkbox" class="b-on" data-i="${i}" checked aria-label="Import">
     <div><input class="b-name" data-i="${i}" value="${esc(f.name)}" aria-label="Field name"><div class="small muted" style="margin-top:4px">${esc([g.grower, g.farm].filter(Boolean).join(' · '))} ${f.line ? '· from GPS track' : ''}</div></div><b>${Geo.acres(f.area).toFixed(1)} ac</b></div>`; }).join('')}</div>
     ${pending.length > areas.length ? `<p class="small muted">${pending.length - areas.length} point(s) skipped — points become trouble spots on a visit.</p>` : ''}</div>
@@ -505,7 +505,7 @@ function saveBulk() {
     const f = areas[i], p = Geo.guess(f.props), c = Geo.centroid(f.area);
     const gr = growerByName(p.grower || g('b_grower')), farm = p.farm || g('b_farm');
     if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
-    const nf = { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: gr?.name || '', growerId: gr?.id || '', farm, years: { [season]: { crop: g('b_crop') } }, acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' }; put('fields', nf); made.push(nf.id);
+    const nf = { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: gr?.name || '', growerId: gr?.id || '', farm, years: g('b_crop') ? { [season]: { crop: g('b_crop') } } : {}, acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' }; put('fields', nf); made.push(nf.id);
   }
   toast(`${on.length} field${on.length === 1 ? '' : 's'} created`); go({ name: 'map' });
   (async () => { for (const id of made) { await new Promise(r => setTimeout(r, 1500)); await ensureSoils(fields.get(id)); } })();
