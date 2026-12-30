@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30a'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30b'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -497,13 +497,15 @@ function saveBulk() {
   const areas = pending.filter(f => f.area), g = k => document.getElementById(k).value.trim();
   const on = [...document.querySelectorAll('.b-on')].filter(c => c.checked).map(c => +c.dataset.i);
   if (!on.length) { toast('Tick at least one field'); return; }
+  const made = [];
   for (const i of on) {
     const f = areas[i], p = Geo.guess(f.props), c = Geo.centroid(f.area);
     const gr = growerByName(p.grower || g('b_grower')), farm = p.farm || g('b_farm');
     if (gr && farm && !(gr.farms || []).includes(farm)) put('growers', { ...gr, farms: [...(gr.farms || []), farm] });
-    put('fields', { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: gr?.name || '', growerId: gr?.id || '', farm, years: { [season]: { crop: g('b_crop') } }, acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' });
+    const nf = { id: uid(), created: today(), name: document.querySelector(`.b-name[data-i="${i}"]`).value.trim() || f.name, grower: gr?.name || '', growerId: gr?.id || '', farm, years: { [season]: { crop: g('b_crop') } }, acres: Geo.acres(f.area).toFixed(1), geom: JSON.stringify(f.area), lat: c ? c[1].toFixed(6) : '', lng: c ? c[0].toFixed(6) : '' }; put('fields', nf); made.push(nf.id);
   }
   toast(`${on.length} field${on.length === 1 ? '' : 's'} created`); go({ name: 'map' });
+  (async () => { for (const id of made) { await new Promise(r => setTimeout(r, 1500)); await ensureSoils(fields.get(id)); } })();
 }
 
 /* ---------- Field page ---------- */
@@ -672,7 +674,7 @@ function chooser() {
 function setBoundary(fid, area, why) {
   const f = { ...fields.get(fid) }, c = Geo.centroid(area), ac = Geo.acres(area).toFixed(1);
   f.geom = JSON.stringify(area); if (c) { f.lat = c[1].toFixed(6); f.lng = c[0].toFixed(6); } f.acres = ac;
-  put('fields', f); pending = null; busy = ''; armed = null; toast(`Boundary saved — ${ac} acres${why ? ' ' + why : ''}`);
+  put('fields', f); pending = null; busy = ''; armed = null; toast(`Boundary saved — ${ac} acres${why ? ' ' + why : ''}`); setTimeout(() => ensureSoils(fields.get(fid) || f), 600);
 }
 
 /* ---------- Field form ---------- */
@@ -1554,7 +1556,7 @@ async function nwsWeather(lat, lng) {
     + ` (NWS ${sid}${ob.timestamp ? ', ' + new Date(ob.timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''})`;
 }
 /* ---------- Map layers: planting, variety, fertilizer, zone and yield maps on a field ---------- */
-const LKINDS = { planting: 'Planting / as-planted', population: 'Population', variety: 'Variety', fert: 'Fertilizer / Rx', zone: 'Zones', yield: 'Yield', soil: 'Soil samples', other: 'Other' };
+const LKINDS = { planting: 'Planting / as-planted', population: 'Population', variety: 'Variety', fert: 'Fertilizer / Rx', zone: 'Zones', yield: 'Yield', soil: 'Soil samples', ssurgo: 'Soil types (Web Soil Survey)', other: 'Other' };
 const guessKind = n => /popul|\bpop\b/i.test(n) ? 'population' : /variet|hybrid/i.test(n) ? 'variety' : /plant|seed/i.test(n) ? 'planting' : /fert|nitrogen|potash|phos|\brx\b|presc|urea|lime/i.test(n) ? 'fert' : /zone|\bmz\b/i.test(n) ? 'zone' : /yield|harvest/i.test(n) ? 'yield' : /soil|sample|grid/i.test(n) ? 'soil' : 'other';
 const fieldLayers = fid => [...layers.values()].filter(l => l.fieldId === fid).sort((a, b) => (b.year || '').localeCompare(a.year || '') || (a.name || '').localeCompare(b.name || ''));
 const layerOn = new Set();   // layers switched on, this session
@@ -1750,17 +1752,77 @@ function alignBar(f) {
     <div class="row"><label class="small" style="margin:0;color:inherit;display:flex;gap:6px;align-items:center">Fade <input type="range" id="al_op" min="0.2" max="1" step="0.05" value="${aligning.op ?? l.op ?? .7}" style="width:130px"></label><button class="btn sm" data-act="alFit">Start over</button>
     <span style="flex:1"></span><button class="btn sm" data-act="alCancel">Cancel lining up</button><button class="btn sm go" data-act="alSave">Done, save position</button></div></div>`;
 }
+/* ---------- Soil map from the USDA soil survey (the data behind Web Soil Survey) ---------- */
+const SDA_URL = 'https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest';
+const soilBusy = new Set();
+const gkOf = f => { const g = f?.geom || ''; let h = 0; for (let i = 0; i < g.length; i++) h = (h * 31 + g.charCodeAt(i)) | 0; return String(h); };
+const soilLayerOf = fid => fieldLayers(fid).find(l => l.kind === 'ssurgo');
+function polysWkt(polys) {
+  const ring = r => { const c = r.map(p => `${(+p[0]).toFixed(6)} ${(+p[1]).toFixed(6)}`); if (c[0] !== c.at(-1)) c.push(c[0]); return `(${c.join(', ')})`; };
+  return `MULTIPOLYGON(${polys.map(p => `(${p.map(ring).join(', ')})`).join(', ')})`;
+}
+// Polygons out of WKT (POLYGON, MULTIPOLYGON or GEOMETRYCOLLECTION); lines and points are skipped.
+function wktPolys(s) {
+  let i = 0; const out = [], sp = () => { while (/\s/.test(s[i])) i++; };
+  const word = () => { sp(); const m = /^[A-Z]+/i.exec(s.slice(i)); i += m ? m[0].length : 0; return (m?.[0] || '').toUpperCase(); };
+  const nest = () => { sp(); if (s[i] !== '(') return null; i++; const a = [];
+    for (;;) { sp(); if (s[i] === '(') a.push(nest()); else { let j = i; while (i < s.length && s[i] !== ',' && s[i] !== ')') i++; const t = s.slice(j, i).trim(); if (t) a.push(t.split(/\s+/).slice(0, 2).map(Number)); }
+      sp(); if (s[i] === ',') { i++; continue; } if (s[i] === ')') { i++; return a; } return a; } };
+  const geom = () => { const t = word(); sp(); if (s.slice(i, i + 5).toUpperCase() === 'EMPTY') { i += 5; return; }
+    if (t === 'GEOMETRYCOLLECTION') { sp(); i++; for (;;) { geom(); sp(); if (s[i] === ',') { i++; continue; } i++; return; } }
+    const b = nest(); if (!b) return; if (t === 'POLYGON') out.push(b); else if (t === 'MULTIPOLYGON') b.forEach(p => out.push(p)); };
+  try { geom(); } catch {}
+  return out.filter(p => p[0]?.length > 3);
+}
+async function sdaQuery(sql) {
+  const r = await fetch(SDA_URL, { method: 'POST', body: new URLSearchParams({ query: sql, format: 'JSON+COLUMNNAME' }) });
+  if (!r.ok) throw new Error(`The soil survey service didn't answer (${r.status}). Try again later.`);
+  const t = await r.text(); if (!t.trim()) return [];
+  const j = JSON.parse(t), tb = j.Table || []; if (tb.length < 2) return [];
+  const [cols, ...rows] = tb; return rows.map(r => Object.fromEntries(cols.map((c, k) => [c, r[k]])));
+}
+async function soilsFor(polys) {
+  const g = `geometry::STGeomFromText('${polysWkt(polys)}', 4326).MakeValid()`;
+  const rows = await sdaQuery(`SELECT P.mukey, M.musym, M.muname, M.farmlndcl, A.drclassdcd, A.slopegraddcp, A.hydgrpdcd, P.mupolygongeo.STIntersection(${g}).STAsText() AS wkt
+    FROM mupolygon P INNER JOIN mapunit M ON M.mukey = P.mukey LEFT OUTER JOIN muaggatt A ON A.mukey = P.mukey
+    WHERE P.mupolygongeo.STIntersects(${g}) = 1`);
+  const by = new Map();
+  rows.forEach(r => { const ps = wktPolys(r.wkt || ''); if (!ps.length) return; const u = by.get(r.mukey) || { ...r, polys: [] }; u.polys.push(...ps); by.set(r.mukey, u); });
+  return [...by.values()].map(u => ({ ...u, ac: Geo.acres(u.polys) })).filter(u => u.ac > .05).sort((a, b) => b.ac - a.ac);
+}
+async function ensureSoils(f, force) {
+  if (!f?.geom || !isBoss() || soilBusy.has(f.id)) return;
+  if (DEMO || !navigator.onLine) { if (force) toast(DEMO ? 'Soil maps are turned off in the demo' : 'You need a connection to get the soil map'); return; }
+  const old = soilLayerOf(f.id), gk = gkOf(f); if (old && old.gk === gk && !force) return;
+  soilBusy.add(f.id); if (force) render();
+  try {
+    const polys = geomOf(f), units = await soilsFor(polys); if (!units.length) throw new Error('No soil survey data was found for this boundary');
+    const total = Geo.acres(polys) || units.reduce((t, u) => t + u.ac, 0);
+    const feats = units.map(u => ({ polys: u.polys, props: { Soil: `${u.musym} – ${u.muname}`, 'Map unit': u.musym, Drainage: u.drclassdcd || '', 'Slope %': u.slopegraddcp ?? '', 'Hydrologic group': u.hydgrpdcd || '', 'Farmland class': u.farmlndcl || '' } }));
+    const pk = packFeats(feats), cur = fields.get(f.id) || f;
+    const soils = units.map(u => ({ sym: u.musym, name: u.muname, ac: +u.ac.toFixed(1), pct: Math.round(u.ac / total * 100), drain: u.drclassdcd || '', slope: u.slopegraddcp ?? '', hyd: u.hydgrpdcd || '', farm: u.farmlndcl || '' }));
+    await put('layers', { ...(old || {}), id: old?.id || uid(), fieldId: f.id, growerId: cur.growerId || '', name: 'Soils (Web Soil Survey)', kind: 'ssurgo', type: 'vector', feats: pk.feats, n: feats.length, attr: 'Soil', op: old?.op ?? .55, gk, soils, source: 'USDA NRCS Soil Survey (SSURGO)', fetched: today(), created: old?.created || today() });
+    toast(`Soil map ${old ? 'updated' : 'added'}: ${soils.length} soil type${soils.length === 1 ? '' : 's'} on ${cur.name || 'the field'}`);
+  } catch (e) { if (force) toast(e.message || String(e)); else console.warn('Soil map', e); }
+  finally { soilBusy.delete(f.id); render(); }
+}
+function soilTable(f) {
+  const l = soilLayerOf(f.id); if (!l?.soils?.length) return '';
+  return `<details class="soiltab" style="margin-top:8px"><summary style="cursor:pointer"><b>Soil types</b> <span class="small muted">· ${l.soils.length} from the USDA soil survey${l.fetched ? ', ' + fmt(l.fetched) : ''}</span></summary>
+  <div class="scroll"><table style="margin-top:6px"><thead><tr><th>Map unit</th><th>Soil</th><th>Acres</th><th>% of field</th><th>Drainage</th><th>Slope %</th></tr></thead><tbody>${l.soils.map(s => `<tr><td><b>${esc(s.sym)}</b></td><td>${esc(s.name)}${s.farm ? `<div class="small muted">${esc(s.farm)}</div>` : ''}</td><td>${s.ac}</td><td>${s.pct}%</td><td>${esc(s.drain || '—')}</td><td>${esc(String(s.slope ?? '—'))}</td></tr>`).join('')}</tbody></table></div>
+  <p class="small muted" style="margin:4px 0 0">Soil survey maps are made at a scale of about 1:12,000 to 1:24,000, so lines are approximate. Source: USDA NRCS, Web Soil Survey.</p></details>`;
+}
 function layersSec(f) {
   const l = fieldLayers(f.id), boss = isBoss();
   if (!l.length && !boss) return '';
   return `<div class="layers" style="margin-top:10px">
-  <div class="row" style="justify-content:space-between"><b>Map layers</b>${boss ? fileBtn('lfile', busy === 'Reading map…' ? busy : '+ Add a map', 'btn sm', 'multiple accept=".zip,.shp,.dbf,.prj,.shx,.kml,.kmz,.geojson,.json,.pdf,.png,.jpg,.jpeg,.webp,.heic"') : ''}</div>
+  <div class="row" style="justify-content:space-between"><b>Map layers</b><span class="row" style="gap:6px">${boss && f.geom && !DEMO ? `<button class="btn sm" data-act="getSoils" data-id="${esc(f.id)}" ${soilBusy.has(f.id) ? 'disabled' : ''}>${soilBusy.has(f.id) ? 'Getting soil map…' : soilLayerOf(f.id) ? 'Refresh soil map' : '+ Soil map'}</button>` : ''}${boss ? fileBtn('lfile', busy === 'Reading map…' ? busy : '+ Add a map', 'btn sm', 'multiple accept=".zip,.shp,.dbf,.prj,.shx,.kml,.kmz,.geojson,.json,.pdf,.png,.jpg,.jpeg,.webp,.heic"') : ''}</span></div>
   ${l.length ? `<div class="list" style="margin-top:6px">${l.map(x => { const on = layerOn.has(x.id), st = on && x.type === 'vector' ? layerStyle(x, featsOf(x)) : null;
     return `<div class="item" style="cursor:default;display:block"><div class="row" style="justify-content:space-between"><label style="display:flex;gap:8px;align-items:center;margin:0;color:inherit;font-weight:600"><input type="checkbox" class="l-on" data-id="${esc(x.id)}" ${on ? 'checked' : ''} style="width:20px;height:20px"> ${esc(x.name)}</label>
       <span class="small muted">${esc([LKINDS[x.kind] || 'Map', x.year, x.type === 'image' ? 'picture' : `${x.n || ''} shapes`].filter(Boolean).join(' · '))}</span>${boss ? `<button class="btn sm" data-act="editLayer" data-id="${esc(x.id)}">Edit</button>` : ''}</div>
       ${on ? `<label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0 0;color:inherit;font-weight:500">See-through <input type="range" class="l-op" data-id="${esc(x.id)}" min="0.1" max="1" step="0.05" value="${opOf(x)}" style="flex:1;max-width:260px" aria-label="${esc(x.name)} transparency"> Solid</label>` : ''}
       ${st?.leg.length ? `<div class="dlegend" style="font-size:13px">${x.attr ? `<b>${esc(x.attr)}</b>` : ''}${st.leg.slice(0, 16).map(([c, t]) => `<span><i style="background:${c};height:12px;width:16px"></i>${esc(t)}</span>`).join('')}${st.leg.length > 16 ? `<span class="muted">+${st.leg.length - 16} more</span>` : ''}</div>` : ''}</div>`; }).join('')}</div>`
-    : `<p class="small muted" style="margin:4px 0 0">Add planting, variety, fertilizer, zone or yield maps. Shapefiles (.zip, or .shp with .dbf and .prj), KML/KMZ and GeoJSON become colored layers. PDFs and pictures are laid over the field for you to line up.</p>`}</div>`;
+    : `<p class="small muted" style="margin:4px 0 0">Add planting, variety, fertilizer, zone or yield maps. Shapefiles (.zip, or .shp with .dbf and .prj), KML/KMZ and GeoJSON become colored layers. PDFs and pictures are laid over the field for you to line up. The soil map comes in by itself when you add a boundary.</p>`}${soilTable(f)}</div>`;
 }
 function layerForm() {
   const l = layers.get(view.id); if (!l) return '<p>Map not found.</p>';
@@ -3400,6 +3462,7 @@ const acts = {
   fuDone: k => { const [nid, uidd] = k.split('|'), n = notes.get(nid); if (!n) return; put('notes', { ...n, follow: (n.follow || []).map(u => u.id === uidd ? { ...u, done: true, doneAt: today() } : u) }); toast('Done'); render(); },
   scanDel: id => { if (!nform) return; nform.scans = nform.scans.filter(x => x !== id); store.del('scans', id); document.getElementById('scanThumbs').innerHTML = scanThumbs(nform.scans, true); fillScans(); },
   scanView: id => { const d = scanCache.get(id); if (!d) return; const o = document.createElement('div'); o.className = 'scanview'; o.innerHTML = `<img src="${d}" alt="Scanned page"><button class="btn" type="button">Close</button>`; o.addEventListener('click', () => o.remove()); document.body.appendChild(o); },
+  getSoils: id => ensureSoils(fields.get(id), true),
   gpEdit: gid => go({ name: 'gpForm', gid }),
   gpAdd: () => { const gid = staff() ? view.gid : me.growerId; document.getElementById('gpList').insertAdjacentHTML('beforeend', gpRow({}, growerRecs.get(gid))); },
   gpDel: (_, b) => b.closest('.gprow').remove(),
