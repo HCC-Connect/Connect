@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30c'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30d'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1631,13 +1631,14 @@ function fieldBounds(f, aspect) {
   return [[cl - H / 2, cg - W / 2 / kx], [cl + H / 2, cg + W / 2 / kx]];
 }
 // A legend picture, small enough to sit beside the image in one record.
-function keyImage(c) { const sc = Math.min(1, 700 / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc); const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height); return o.toDataURL('image/jpeg', .8); }
-function shrinkCanvas(c) {
+function keyImage(c) { let mx = 700, q = .8, url = ''; for (let k = 0; k < 8; k++) { const sc = Math.min(1, mx / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc); const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height); url = o.toDataURL('image/jpeg', q); if (url.length <= KEY_MAX) break; if (q > .55) q -= .1; else mx = Math.round(mx * .8); } return url; }
+const KEY_MAX = 120000;   // legend picture; it shares the 1 MB record with the map picture
+function shrinkCanvas(c, max = LAYER_MAX) {
   let mx = 1800, q = .75, url;
   for (let k = 0; k < 8; k++) {
     const sc = Math.min(1, mx / Math.max(c.width, c.height)), o = document.createElement('canvas'); o.width = Math.round(c.width * sc); o.height = Math.round(c.height * sc);
     const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0, o.width, o.height);
-    url = o.toDataURL('image/jpeg', q); if (url.length <= LAYER_MAX) return { img: url, w: o.width, h: o.height };
+    url = o.toDataURL('image/jpeg', q); if (url.length <= max) return { img: url, w: o.width, h: o.height };
     if (q > .5) q -= .1; else mx = Math.round(mx * .8);
   }
   throw new Error('That picture is too large to store');
@@ -1717,9 +1718,9 @@ async function addLayerFiles(files, f) {
       if (e === 'pdf') cut = await pdfPickCrop(one);
       else { const bm = await createImageBitmap(one), c0 = document.createElement('canvas'); c0.width = bm.width; c0.height = bm.height; c0.getContext('2d').drawImage(bm, 0, 0); const c = await cropCanvas(c0, false); if (c) { const k = await cropCanvas(c0, false, { title: 'Now drag a box around the legend (key)', skip: true }); cut = { c, key: k && k !== 'skip' ? k : null }; } else cut = null; }
       if (!cut) { busy = ''; render(); return; }
-      const im = { ...shrinkCanvas(cut.c) }, b = fieldBounds(f, im.w / im.h);
+      const key = cut.key ? keyImage(cut.key) : '', im = { ...shrinkCanvas(cut.c, LAYER_MAX - key.length) }, b = fieldBounds(f, im.w / im.h);
       if (cut.page) l.name = cut.pages > 1 ? `${l.name} (page ${cut.page})` : l.name;
-      l = { ...l, type: 'image', img: im.img, b, op: .7, ...(cut.key ? { keyImg: keyImage(cut.key) } : {}) };
+      l = { ...l, type: 'image', img: im.img, b, op: .7, ...(key ? { keyImg: key } : {}) };
       await put('layers', l); layerOn.add(l.id); aligning = { id: l.id, b }; busy = ''; render();
       toast('Drag the corners to line it up with the field, then tap Save position'); return;
     }
