@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30d'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30e'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -105,7 +105,10 @@ const toast = t => { const e = document.getElementById('toast'); e.textContent =
 const isBoss = () => me.role === 'owner';   // only the owner writes the journal and sends reports to growers
 // Adding, changing and deleting fields and growers is the owner's job; scouts don't get these buttons.
 const BOSS_ONLY = new Set(['pfAdd', 'pfDel', 'splitField', 'unsplit', 'combine', 'endCombine', 'vtClear', 'fuAdd', 'fuDel', 'fuDone', 'scanDel', 'locAdd', 'locDel', 'eqAdd', 'eqDel', 'buyAdd', 'buyDel', 'newRetailer', 'editRetailer', 'repAdd', 'repDel', 'delRetailer', 'addWeedRate', 'newPlan', 'editPlan', 'plansTab', 'delPlan', 'plAddPass', 'plDelPass', 'plDelItem', 'plPickCrop', 'plPickNone', 'plWeedsSeen', 'printPlan', 'plToRec', 'editLayer', 'delLayer', 'alStart', 'alFit', 'alCancel', 'alSave', 'editFieldDetails', 'editFarm', 'newVariety', 'editVariety', 'delVariety', 'bdDone', 'bulk', 'sample', 'mNewField', 'newField', 'drawField', 'editField', 'delField', 'rmBoundary', 'pickBoundary', 'newGrower', 'editGrower', 'delGrower', 'newProduct', 'editProduct', 'delProduct', 'dupProduct', 'epaFill', 'epaSearch', 'epaPick', 'newMix', 'editMix', 'delMix', 'xAdd', 'newHist', 'editHist', 'delHist', 'newRec', 'editRec', 'delRec', 'sendCnote', 'unshareCnote', 'delCnote', 'billing', 'newAct', 'editAct', 'delAct', 'billMark', 'billCsv', 'recForVisit', 'sendRec', 'unshareRec']);
-const put = (c, o) => { MAPS[c].set(o.id, o); return store.put(c, o); };
+// Firebase can't store a list inside a list, so a picture's corners are kept as one flat list.
+const bOf = l => Array.isArray(l?.b) && Array.isArray(l.b[0]) ? l.b : Array.isArray(l?.bb) && l.bb.length === 4 ? [[l.bb[0], l.bb[1]], [l.bb[2], l.bb[3]]] : null;
+const packLayer = o => { const b = bOf(o); if (!b) return o; const x = { ...o, bb: b.flat().map(Number) }; delete x.b; return x; };
+const put = (c, o) => { if (c === 'layers') o = packLayer(o); const prev = MAPS[c].get(o.id); MAPS[c].set(o.id, o); try { return store.put(c, o); } catch (e) { if (prev) MAPS[c].set(o.id, prev); else MAPS[c].delete(o.id); store.onError?.(e, c); return Promise.resolve(); } };
 const del = (c, id) => { MAPS[c].delete(id); return store.del(c, id); };
 
 const fieldVisits = (id, y) => [...visits.values()].filter(v => v.fieldId === id && (!y || yearOf(v.date) === y)).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -1744,7 +1747,7 @@ function mapKey(el, f) {
 function drawLayers(m, f) {
   const el = document.getElementById('fmap'); if (el) mapKey(el, f);
   fieldLayers(f.id).filter(l => layerOn.has(l.id) || aligning?.id === l.id).forEach(l => {
-    if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : l.b, { opacity: aligning?.id === l.id ? aligning.op ?? opOf(l) : opOf(l), interactive: false }).addTo(m); layerRefs.set(l.id, [ov]); if (aligning?.id === l.id) alignHandles(m, ov); return; }
+    if (l.type === 'image') { const ov = L.imageOverlay(l.img, aligning?.id === l.id ? aligning.b : bOf(l) || fieldBounds(fields.get(l.fieldId) || {}), { opacity: aligning?.id === l.id ? aligning.op ?? opOf(l) : opOf(l), interactive: false }).addTo(m); layerRefs.set(l.id, [ov]); if (aligning?.id === l.id) alignHandles(m, ov); return; }
     const fs = featsOf(l), st = layerStyle(l, fs), tip = x => esc([l.attr ? `${l.attr}: ${x.p?.[l.attr] ?? '—'}` : '', ...Object.entries(x.p || {}).filter(([k]) => k !== l.attr).slice(0, 4).map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join(' · '));
     const refs = [], op = opOf(l); layerRefs.set(l.id, refs);
     fs.forEach(x => { const c = st.col(x);
@@ -3492,7 +3495,7 @@ const acts = {
   pfDel: (_, b) => b.closest('.pfrow').remove(),
   editLayer: id => go({ name: 'layerForm', id }),
   delLayer: id => { if (armed !== 'L' + id) { armed = 'L' + id; render(); return; } const l = layers.get(id); del('layers', id); layerOn.delete(id); if (aligning?.id === id) aligning = null; toast('Map deleted'); go({ name: 'field', id: l?.fieldId }); },
-  alStart: id => { if (view.name === 'layerForm' && document.getElementById('lform')) saveLayerQuiet(); const l = layers.get(id); if (!l) return; aligning = { id, b: l.b, op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
+  alStart: id => { if (view.name === 'layerForm' && document.getElementById('lform')) saveLayerQuiet(); const l = layers.get(id); if (!l) return; aligning = { id, b: bOf(l) || fieldBounds(fields.get(l.fieldId) || {}), op: l.op }; layerOn.add(id); go({ name: 'field', id: l.fieldId }); },
   alFit: () => { const l = layers.get(aligning?.id); if (!l) return; const im = new Image(); im.onload = () => { aligning.b = fieldBounds(fields.get(l.fieldId), im.width / im.height); render(); }; im.src = l.img; },
   alCancel: () => { aligning = null; render(); },
   alSave: () => { const l = layers.get(aligning?.id); if (!l) return; put('layers', { ...l, b: aligning.b, op: aligning.op ?? l.op }); aligning = null; toast('Position saved'); render(); },
