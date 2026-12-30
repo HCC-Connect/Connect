@@ -10,7 +10,7 @@ if (DEMO) {
 }
 
 const L = window.L, Geo = window.Geo;
-const VERSION = '2026-12-30b'; // shown in Settings, so you can tell which version is running
+const VERSION = '2026-12-30c'; // shown in Settings, so you can tell which version is running
 console.info('HCC Connect / HoverView version', VERSION);
 const app = document.getElementById('app');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1031,7 +1031,7 @@ const nbIcon = (x, showNote, editing, lvl) => L.divIcon({ className: 'nbr-lbl' +
 const CROP_TRAITS = { corn: ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist corn'], soybean: ['Conventional', 'Roundup Ready', 'LibertyLink', 'Enlist E3', 'Xtend', 'XtendFlex', 'STS'], sugarbeet: ['Conventional', 'Roundup Ready'], wheat: ['Conventional', 'Clearfield', 'CoAXium'], sunflower: ['Conventional', 'Clearfield', 'ExpressSun'], canola: ['Conventional', 'Roundup Ready', 'LibertyLink', 'Clearfield'], drybean: ['Conventional'] };
 const traitsForCrop = (c, have = []) => [...new Set([...(CROP_TRAITS[c] || TRAITS), ...have])];
 const TOL = { gly: 'Glyphosate', glu: 'Glufosinate', '24d': '2,4-D', dic: 'Dicamba', imi: 'Imidazolinone (Clearfield)', su: 'Sulfonylurea (STS, ExpressSun)', fop: 'Quizalofop / FOPs (Enlist corn, CoAXium)' };
-const TRAIT_TOL = { 'Roundup Ready': ['gly'], LibertyLink: ['glu'], 'Enlist E3': ['24d', 'gly', 'glu'], 'Enlist corn': ['24d', 'fop'], Xtend: ['dic', 'gly'], XtendFlex: ['dic', 'gly', 'glu'], Clearfield: ['imi'], STS: ['su'], ExpressSun: ['su'], CoAXium: ['fop'] };
+const TRAIT_TOL = { 'Roundup Ready': ['gly'], LibertyLink: ['glu'], 'Enlist E3': ['24d', 'gly', 'glu'], 'Enlist corn': ['24d', 'fop', 'gly', 'glu'], Xtend: ['dic', 'gly'], XtendFlex: ['dic', 'gly', 'glu'], Clearfield: ['imi'], STS: ['su'], ExpressSun: ['su'], CoAXium: ['fop'] };
 const tolOfTraits = tr => new Set(tr.flatMap(t => TRAIT_TOL[t] || []));
 const hasTol = p => !!((p.tolAI || []).length || (p.tolTraits || []).length);
 // Is a crop with these traits safe for this product over the top? Products list tolerances by active ingredient (older ones by trait name).
@@ -1145,16 +1145,32 @@ function parseNb(t) {
 }
 // One product against one neighbor: red (sensitive), yellow (caution), green (not sensitive), or null if not marked.
 function driftOf(p, text) { const { site, traits } = parseNb(text); return driftOfSite(p, site, traits); }
+// A crop with a trait: your own setting for that trait, or worked out from the crop's rating and the product's safe traits.
+function driftTraitOf(p, site, trait) {
+  const ov = p?.driftT?.[`${site}|${trait}`]; if (ov) return { v: ov, set: true };
+  const base = p?.drift?.[site]; if (!base) return null;
+  if (base !== 'no' && trait !== 'Conventional' && hasTol(p) && tolerates(p, [trait])) return { v: 'no', tol: true };
+  return { v: base };
+}
+const LV = { no: 'green', maybe: 'yellow', yes: 'red' };
 function driftOfSite(p, site, traits) {
-  const s = p?.drift?.[site]; if (!site || !s) return null;
+  const s = p?.drift?.[site]; traits = traits || [];
+  const ovs = Object.keys(p?.driftT || {}).filter(k => k.startsWith(site + '|'));
+  if (site && traits.length && (s || ovs.length)) {
+    const vs = traits.map(t => [t, driftTraitOf(p, site, t)]).filter(x => x[1]);
+    if (vs.length) { const best = vs.find(x => x[1].v === 'no') || vs.find(x => x[1].v === 'maybe') || vs[0], cl = cropLabel(site).toLowerCase(), nm = best[0].toLowerCase().includes(cl) ? best[0] : `${best[0]} ${cl}`;
+      return { lvl: LV[best[1].v], why: best[1].v === 'no' ? (best[1].tol ? `${best[0]} tolerates ${p.name}` : `${nm} is not sensitive to ${p.name}`) : best[1].v === 'maybe' ? `${nm} may be sensitive to ${p.name}` : `${nm} is sensitive to ${p.name}` }; }
+  }
+  if (!traits.length && s && s !== 'no' && ovs.some(k => p.driftT[k] === 'no') && !hasTol(p)) return { lvl: 'yellow', why: `sensitive to ${p.name} unless it's ${ovs.filter(k => p.driftT[k] === 'no').map(k => k.split('|')[1]).join(' or ')} (trait not recorded)` };
+  if (!site || !s) return null;
   if (s === 'no') return { lvl: 'green', why: `not sensitive to ${p.name}` };
   if (s === 'maybe') return { lvl: 'yellow', why: `may be sensitive to ${p.name}` };
   if (hasTol(p) && tolerates(p, traits)) return { lvl: 'green', why: `${traits.join(', ')} tolerates ${p.name}` };
-  if (hasTol(p) && !traits.length && cropKeys().includes(site) && site !== 'fallow') return { lvl: 'yellow', why: `sensitive to ${p.name} unless it's ${tolText(p)} (trait not recorded)` };
+  if (hasTol(p) && !traits.length && cropKeys().includes(site) && site !== 'fallow') return { lvl: 'yellow', why: `sensitive to ${p.name} unless it's ${[tolText(p), ...ovs.filter(k => p.driftT[k] === 'no').map(k => k.split('|')[1])].filter(Boolean).join(' or ')} (trait not recorded)` };
   return { lvl: 'red', why: `sensitive to ${p.name}` };
 }
 // The whole mix against one neighbor: the worst product decides.
-const itemProd = i => i.drift || i.tolTraits || i.tolAI ? i : products.get(i.productId) || i;
+const itemProd = i => i.drift || i.driftT || i.tolTraits || i.tolAI ? i : products.get(i.productId) || i;
 function driftFor(items, text) { const { site, traits } = parseNb(text); return driftForSite(items, site, traits); }
 function driftForSite(items, site, traits) {
   let lvl = null; const why = [];
@@ -2302,6 +2318,7 @@ function productsView() {
 function productForm() {
   const p = view.id ? products.get(view.id) || {} : view.copy ? { ...products.get(view.copy), id: undefined, name: (products.get(view.copy)?.name || '') + ' (copy)' } : {};
   const inp = (k, l, x = '', t = 'text') => `<div><label for="p_${k}">${l}</label><input id="p_${k}" type="${t}" value="${esc(p[k] ?? '')}" ${x}></div>`;
+  after = driftAutoLabels;
   return `<div class="title"><h2>${view.id ? 'Edit product' : 'New product'}</h2></div>
   <form id="pform" class="sec ${p.type === 'Adjuvant' ? 'adj' : ''}">
   <p class="small muted adjonly" style="margin:0 0 10px">Adjuvant: just the basics. Change Type to add a pesticide with full label details.</p>
@@ -2368,7 +2385,10 @@ function productForm() {
   <p class="small muted" style="margin:0 0 6px">Safe over the top on crops tolerant to (by active ingredient). A recommendation on a field whose traits don't give that tolerance is flagged as a possible concern; burndown, preplant and preharvest uses aren't flagged. Example: glufosinate covers LibertyLink, Enlist E3 and XtendFlex.</p>
   <div class="row">${Object.entries(TOL).map(([k, l]) => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin:0 12px 0 0;color:inherit;font-weight:500"><input type="checkbox" class="p-tolai" value="${k}" ${tolAIOf(p).includes(k) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
   <p class="small muted" style="margin:10px 0 6px">How each neighboring crop or land use handles drift from this product. Sides of the field map on recommendations are colored to match: red sensitive, yellow caution, green not sensitive. A sensitive crop with one of the safe traits above shows green; with no trait recorded it shows yellow.</p>
-  <div class="driftgrid">${Object.entries(driftSites()).map(([k, l]) => `<label class="dsite"><span>${esc(l)}</span><select class="p-drift" data-site="${k}" aria-label="${esc(l)} drift"><option value="">—</option>${Object.entries(DRIFT).map(([v, t]) => `<option value="${v}" ${p.drift?.[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
+  <p class="small muted" style="margin:0 0 6px">Open <b>By trait</b> under a crop to set conventional and traited crops separately, for example conventional corn sensitive to Liberty but LibertyLink and Enlist corn not. Left on <i>Auto</i>, a trait follows the crop's rating unless it tolerates this product.</p>
+  <div class="driftgrid">${Object.entries(driftSites()).map(([k, l]) => { const tr = (CROP_TRAITS[k] || []).length > 1 ? CROP_TRAITS[k] : null, sel = `<label class="dsite"><span>${esc(l)}</span><select class="p-drift" data-site="${k}" aria-label="${esc(l)} drift"><option value="">—</option>${Object.entries(DRIFT).map(([v, t]) => `<option value="${v}" ${p.drift?.[k] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    if (!tr) return sel; const nset = tr.filter(t => p.driftT?.[`${k}|${t}`]).length;
+    return `<div>${sel}<details class="dtr" data-site="${k}" style="margin:2px 0 4px 10px" ${nset ? 'open' : ''}><summary class="small" style="cursor:pointer">By trait${nset ? ` (${nset} set)` : ''}</summary>${tr.map(t => `<label class="dsite small" style="font-weight:normal;margin:3px 0"><span>${esc(t)}</span><select class="p-driftT" data-k="${esc(k + '|' + t)}" data-site="${k}" data-trait="${esc(t)}" aria-label="${esc(t + ' ' + l)} drift"><option value="">Auto</option>${Object.entries(DRIFT).map(([v, tt]) => `<option value="${v}" ${p.driftT?.[`${k}|${t}`] === v ? 'selected' : ''}>${tt}</option>`).join('')}</select></label>`).join('')}</details></div>`; }).join('')}</div>
   ${ratingsBox(p)}
   ${priceBox(p)}
   </div>
@@ -2427,6 +2447,7 @@ function saveProduct() {
     if (pv) put('prices', { id: o.id, price: pv, per }); else if (prices.has(o.id)) del('prices', o.id); }
   o.tolAI = [...document.querySelectorAll('.p-tolai:checked')].map(c => c.value); o.tolTraits = [];
   o.drift = Object.fromEntries([...document.querySelectorAll('.p-drift')].filter(x => x.value).map(x => [x.dataset.site, x.value]));
+  o.driftT = Object.fromEntries([...document.querySelectorAll('.p-driftT')].filter(x => x.value).map(x => [x.dataset.k, x.value]));
   o.adjuvants = [...document.querySelectorAll('.adjrow')].map(r => ({ productId: r.querySelector('.ad-prod').value, rate: r.querySelector('.ad-rate').value.trim(), unit: r.querySelector('.ad-unit').value, note: r.querySelector('.ad-note').value.trim() })).filter(a => a.productId);
   // Label uses (crop + use, rates, limits). The first row per crop and the "any other crop" row are also kept in the older layout.
   o.uses = o.type === 'Adjuvant' ? [{ id: usesOf(view.id ? products.get(view.id) : {}).find(u => !u.crop)?.id || 'c-', crop: '', use: '', ...Object.fromEntries(['rate', 'rateMin', 'rateMax'].map(k => [k, v('a' + k)]).filter(([, x]) => x)) }].filter(u => u.rate || u.rateMin || u.rateMax) : readUses();
@@ -2600,7 +2621,7 @@ function groupsLine(items) { const by = {}; items.forEach(i => { const g = grpOf
 function adjSuggest(items) { const have = new Set(items.map(i => i.productId)), out = []; items.forEach(i => (products.get(i.productId)?.adjuvants || []).forEach(a => { if (a.productId && !have.has(a.productId) && products.get(a.productId)) { have.add(a.productId); out.push({ ...a, for: products.get(i.productId)?.name }); } })); return out; }
 const adjBtns = (items, act) => { const l = adjSuggest(items); return l.length ? `<div class="row" style="margin-top:6px"><span class="small muted">Suggested adjuvants:</span>${l.map(a => `<button type="button" class="btn sm" data-act="${act}" data-id="${esc(a.productId)}|${esc(a.rate || '')}|${esc(a.unit || '')}" title="Suggested with ${esc(a.for || '')}${a.note ? ' — ' + esc(a.note) : ''}">+ ${esc(products.get(a.productId).name)}${a.rate ? ` ${esc(a.rate)} ${esc(a.unit || '')}` : ''}</button>`).join('')}</div>` : ''; };
 // A copy of a library product for a visit or recommendation, as it stands today.
-function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', ...(p.rainfast ? { rainfast: p.rainfast } : {}), ...(p.tod ? { tod: p.tod } : {}), ...(p.resLen ? { resLen: p.resLen } : {}), ...(p.moa ? { moa: p.moa } : {}), ...(p.actTime ? { actTime: p.actTime } : {}), rup: !!p.rup, ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolTraits?.length ? { tolTraits: p.tolTraits } : {}), ...(p.tolAI?.length ? { tolAI: p.tolAI } : {}), ...(p.ppe ? { ppe: p.ppe } : {}), ...(p.drift && Object.keys(p.drift).length ? { drift: p.drift } : {}), ...useBits(R) }; }
+function snapItem(i, crop, useId) { const p = products.get(i.productId) || {}, R = rateFor(p, crop, useId ?? i.useId); return { productId: i.productId, name: p.name || '?', epa: p.epa || '', ai: p.ai || '', type: p.type || '', form: p.form || '', group: p.group || '', aiConc: p.aiConc || '', aiUnit: p.aiUnit || '', rate: i.rate, unit: i.unit || p.unit || '', rei: p.rei || '', ...(p.rainfast ? { rainfast: p.rainfast } : {}), ...(p.tod ? { tod: p.tod } : {}), ...(p.resLen ? { resLen: p.resLen } : {}), ...(p.moa ? { moa: p.moa } : {}), ...(p.actTime ? { actTime: p.actTime } : {}), rup: !!p.rup, ...(p.adjKind ? { adjKind: p.adjKind } : {}), ...(p.tolTraits?.length ? { tolTraits: p.tolTraits } : {}), ...(p.tolAI?.length ? { tolAI: p.tolAI } : {}), ...(p.ppe ? { ppe: p.ppe } : {}), ...(p.drift && Object.keys(p.drift).length ? { drift: p.drift } : {}), ...(p.driftT && Object.keys(p.driftT).length ? { driftT: p.driftT } : {}), ...useBits(R) }; }
 // The chosen label use and its limits, copied into a recommendation.
 const useBits = R => ({ useId: R.useId || '', use: R.n > 1 || R.use ? R.useLabel : '', phi: R.phi || '', maxSeason: R.maxSeason || '', maxApps: R.maxApps || '', retreat: R.retreat || '', timing: R.timing || '', apTypes: R.apTypes || [], restrict: R.restrict || '' });
 // Reads the editable parts of a recommendation's tank mix: rates, water, nozzles.
@@ -3580,7 +3601,13 @@ app.addEventListener('input', e => {
   if (cl.contains('x-ai') || cl.contains('x-rate')) { const row = t.closest('.mixrow'), pr = products.get(row?.querySelector('.x-prod')?.value), unit = row?.querySelector('.x-unit')?.value; if (pr && unit) { if (cl.contains('x-ai')) { const r = rateFromAi(pr, t.value, unit); if (r != null) row.querySelector('.x-rate').value = r3(r); } else { const ai = row.querySelector('.x-ai'); const a = aiOf(pr, t.value, unit); if (ai) ai.value = a != null ? r3(a) : ''; } } return; }
   if (cl.contains('vm-ai') || cl.contains('vm-rate')) { const d = view.name === 'recForm' ? rdraft : draft, it = d?.mix?.items[+t.dataset.i], cell = t.closest('td'); if (it && cell) { const pr = prodOf(it); if (cl.contains('vm-ai')) { const r = rateFromAi(pr, t.value, it.unit); if (r != null) cell.querySelector('.vm-rate').value = r3(r); } else { const ai = cell.querySelector('.vm-ai'), a = aiOf(pr, t.value, it.unit); if (ai) ai.value = a != null ? r3(a) : ''; } } return; }
   if (e.target.id === 'pq') { pq = e.target.value; render(); const q = document.getElementById('pq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'rq') { rf.q = e.target.value; render(); const q = document.getElementById('rq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'jq') { jq = e.target.value; render(); const q = document.getElementById('jq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); return; } if (e.target.id === 'q') { filter.q = e.target.value; render(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+function driftAutoLabels() {
+  const tolAI = [...document.querySelectorAll('.p-tolai:checked')].map(c => c.value), drift = Object.fromEntries([...document.querySelectorAll('.p-drift')].filter(x => x.value).map(x => [x.dataset.site, x.value]));
+  const tp = { ...(products.get(view.id || view.copy) || {}), tolAI, drift, driftT: {} };
+  document.querySelectorAll('.p-driftT').forEach(sel => { const r = driftTraitOf(tp, sel.dataset.site, sel.dataset.trait); sel.options[0].textContent = `Auto: ${r ? DWORD[LV[r.v]] + (r.tol ? ' (tolerant)' : '') : 'not rated'}`; });
+}
 app.addEventListener('change', async e => {
+  if (e.target.matches?.('.p-drift, .p-tolai')) driftAutoLabels();
   const id = e.target.id;
   if (e.target.classList.contains('bpick') && batch) { e.target.checked ? batch.add(e.target.dataset.id) : batch.delete(e.target.dataset.id); const b = document.getElementById('bsend'); if (b) { b.disabled = !batch.size; b.textContent = `Send ${batch.size} report${batch.size === 1 ? '' : 's'}`; } return; }
   if (id === 'fg') { filter.grower = e.target.value; render(); }
